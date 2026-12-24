@@ -1,0 +1,97 @@
+name: Сборка IPA
+
+on:
+  push:
+    tags: ["*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Определение версии
+        id: version
+        shell: bash
+        run: |
+          release=false
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag_dots="${GITHUB_REF_NAME//[^.]/}"
+            if (( ${#tag_dots} < 3 )); then
+              release=true
+            fi
+            if [[ "$GITHUB_REF_NAME" =~ ^v?([0-9]+)(\.([0-9]+))?(\.([0-9]+))?(\.([0-9]+))?$ ]]; then
+              version="${BASH_REMATCH[1]}.${BASH_REMATCH[3]:-0}.${BASH_REMATCH[5]:-0}"
+              printf 'MARKETING_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+            fi
+          fi
+          printf 'release=%s\n' "$release" >> "$GITHUB_OUTPUT"
+
+      - name: Генерация проекта
+        run: |
+          tool_dir=$(mktemp -d)
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o "$tool_dir/xcodegen.zip"
+          echo "a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73  $tool_dir/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$tool_dir/xcodegen.zip" -d "$tool_dir"
+          "$tool_dir/xcodegen/bin/xcodegen" generate
+
+      - name: Сборка Release для iPhone
+        run: |
+          version_args=()
+          if [[ -n "${MARKETING_VERSION:-}" ]]; then
+            version_args+=("MARKETING_VERSION=$MARKETING_VERSION")
+          fi
+          xcodebuild -project igpt.xcodeproj -scheme igpt -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            "${version_args[@]}" build
+
+      - name: Упаковка и проверка IPA
+        run: |
+          app=build/Payload/igpt.app
+          mkdir -p build/Payload
+          ditto build/Build/Products/Release-iphoneos/igpt.app "$app"
+          codesign --force --sign - --entitlements TrollStore.entitlements "$app"
+          codesign --verify --strict "$app"
+          test "$(xcrun lipo -archs "$app/igpt")" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$app/Info.plist")" = 16.0
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:0' "$app/Info.plist")" = 1
+          (cd build && zip -qry igpt.ipa Payload)
+          unzip -tq build/igpt.ipa
+          test "$(stat -f %z build/igpt.ipa)" -le 20000000 || echo "::warning::IPA превышает 20 МБ"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: igpt-ipa
+          path: build/igpt.ipa
+          if-no-files-found: error
+
+  create-release:
+    runs-on: ubuntu-latest
+    needs: build
+    if: needs.build.outputs.release == 'true'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: igpt-ipa
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Релиз ${{ github.ref_name }}
+          files: igpt.ipa
+          fail_on_unmatched_files: true
+          generate_release_notes: true
