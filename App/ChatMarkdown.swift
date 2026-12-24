@@ -1,47 +1,266 @@
+import Markdown
 import UIKit
 
 @MainActor
-func chatMarkdown(_ source: String) -> NSAttributedString {
-    let output = NSMutableAttributedString(string: "")
-    let font = UIFont.preferredFont(forTextStyle: .body)
-    let mono = UIFont.monospacedSystemFont(ofSize: font.pointSize, weight: .regular)
-    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+enum ChatMarkdown {
+    static func render(_ source: String, in stack: UIStackView) {
+        appendBlocks(Document(parsing: source), to: stack)
+        if stack.arrangedSubviews.isEmpty { stack.addArrangedSubview(plain(source)) }
+    }
 
-    func append(_ text: String, asCode: Bool) {
-        guard !text.isEmpty else { return }
-        guard !asCode, let parsed = try? AttributedString(markdown: text, options: options) else {
-            output.append(NSAttributedString(string: text, attributes: [.font: asCode ? mono : font]))
-            return
-        }
-        for run in parsed.runs {
-            let intent = run.inlinePresentationIntent ?? []
-            var traits = UIFontDescriptor.SymbolicTraits()
-            if intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }
-            if intent.contains(.emphasized) { traits.insert(.traitItalic) }
-            let styled = font.fontDescriptor.withSymbolicTraits(traits).map {
-                UIFont(descriptor: $0, size: font.pointSize)
-            } ?? font
-            var attributes: [NSAttributedString.Key: Any] = [.font: intent.contains(.code) ? mono : styled]
-            if run.link != nil { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-            if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-            let text = String(parsed[run.range].characters)
-            output.append(NSAttributedString(string: text, attributes: attributes))
+    static func plain(_ text: String, style: UIFont.TextStyle = .body) -> UITextView {
+        textView(NSAttributedString(string: text, attributes: [
+            .font: UIFont.preferredFont(forTextStyle: style), .foregroundColor: UIColor.label
+        ]))
+    }
+
+    private static func textView(_ text: NSAttributedString) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.attributedText = text
+        view.setContentCompressionResistancePriority(.required, for: .vertical)
+        return view
+    }
+
+    static func stack() -> UIStackView {
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 8
+        return stack
+    }
+
+    private static func appendBlocks(_ container: Markup, to target: UIStackView) {
+        for node in container.children {
+            switch node {
+            case let table as Markdown.Table:
+                target.addArrangedSubview(tableView(table))
+            case let heading as Heading:
+                let style: UIFont.TextStyle = heading.level == 1 ? .title2 : heading.level == 2 ? .title3 : .headline
+                let view = textView(inline(heading, font: .preferredFont(forTextStyle: style), traits: .traitBold))
+                view.accessibilityTraits.insert(.header)
+                target.addArrangedSubview(view)
+            case let code as CodeBlock:
+                target.addArrangedSubview(codeView(code.code, language: code.language))
+            case let html as HTMLBlock:
+                target.addArrangedSubview(codeView(html.rawHTML, language: nil))
+            case is Paragraph:
+                target.addArrangedSubview(textView(inline(node)))
+            case is BlockQuote:
+                let quote = stack()
+                appendBlocks(node, to: quote)
+                target.addArrangedSubview(inset(quote, background: .secondarySystemGroupedBackground))
+            case let list as OrderedList:
+                appendList(list, startingAt: list.startIndex, to: target)
+            case is UnorderedList:
+                appendList(node, startingAt: nil, to: target)
+            case is ThematicBreak:
+                let rule = UIView()
+                rule.backgroundColor = .separator
+                rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+                target.addArrangedSubview(rule)
+            default:
+                target.addArrangedSubview(plain(node.format()))
+            }
         }
     }
 
-    var buffer = ""
-    var code = false
-    let lines = source.components(separatedBy: "\n")
-    for (index, line) in lines.enumerated() {
-        if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-            append(buffer, asCode: code)
-            buffer = ""
-            code.toggle()
+    private static func appendList(_ list: Markup, startingAt start: UInt?, to target: UIStackView) {
+        let items = stack()
+        items.spacing = 4
+        for (index, node) in list.children.enumerated() {
+            let item = node as? ListItem
+            let marker = item?.checkbox.map { $0 == .checked ? "☑︎" : "☐" }
+                ?? start.map { "\($0 &+ UInt(index))." } ?? "•"
+            let bullet = UILabel()
+            bullet.font = .preferredFont(forTextStyle: .body)
+            bullet.text = marker
+            bullet.setContentHuggingPriority(.required, for: .horizontal)
+            bullet.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let body = stack()
+            appendBlocks(node, to: body)
+            let row = UIStackView(arrangedSubviews: [bullet, body])
+            row.alignment = .top
+            row.spacing = 8
+            items.addArrangedSubview(row)
+        }
+        target.addArrangedSubview(items)
+    }
+
+    private static func codeView(_ code: String, language: String?) -> UIView {
+        let body = stack()
+        if let language, !language.isEmpty { body.addArrangedSubview(plain(language, style: .caption1)) }
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        let text = NSAttributedString(string: code, attributes: [
+            .font: UIFont.monospacedSystemFont(ofSize: font.pointSize, weight: .regular),
+            .foregroundColor: UIColor.label
+        ])
+        body.addArrangedSubview(textView(text))
+        return inset(body, background: .secondarySystemGroupedBackground)
+    }
+
+    private static func inset(_ view: UIView, background: UIColor) -> UIView {
+        let container = UIStackView(arrangedSubviews: [view])
+        container.isLayoutMarginsRelativeArrangement = true
+        container.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
+        container.backgroundColor = background
+        container.layer.cornerRadius = 10
+        return container
+    }
+
+    private static func tableView(_ table: Markdown.Table) -> UIView {
+        let grid = stack()
+        grid.spacing = 1
+        grid.backgroundColor = .separator
+        let rows: [Markup] = [table.head] + Array(table.body.children)
+        let alignments = table.columnAlignments
+        let width = max(120, UIFont.preferredFont(forTextStyle: .subheadline).pointSize * 9)
+        for (rowIndex, node) in rows.enumerated() {
+            let row = UIStackView()
+            row.spacing = 1
+            for (column, cell) in node.children.enumerated() {
+                let content = textView(inline(cell, font: .preferredFont(forTextStyle: .subheadline),
+                                              traits: rowIndex == 0 ? .traitBold : []))
+                switch alignments.indices.contains(column) ? alignments[column] : nil {
+                case .center?: content.textAlignment = .center
+                case .right?: content.textAlignment = .right
+                default: content.textAlignment = .left
+                }
+                if rowIndex == 0 { content.accessibilityTraits.insert(.header) }
+                let box = inset(content, background: rowIndex == 0 ? .tertiarySystemFill : .systemBackground)
+                box.layer.cornerRadius = 0
+                box.widthAnchor.constraint(equalToConstant: width).isActive = true
+                row.addArrangedSubview(box)
+            }
+            grid.addArrangedSubview(row)
+        }
+
+        let scroll = UIScrollView()
+        scroll.backgroundColor = .secondarySystemGroupedBackground
+        scroll.layer.cornerRadius = 10
+        scroll.alwaysBounceHorizontal = false
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            grid.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            grid.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            grid.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            grid.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor)
+        ])
+        return scroll
+    }
+
+    private static func inline(_ node: Markup, font: UIFont = .preferredFont(forTextStyle: .body),
+                               traits: UIFontDescriptor.SymbolicTraits = []) -> NSAttributedString {
+        let output = NSMutableAttributedString(string: "")
+
+        func append(_ item: Markup, traits: UIFontDescriptor.SymbolicTraits,
+                    attributes: [NSAttributedString.Key: Any]) {
+            var traits = traits
+            var attributes = attributes
+            var literal: String?
+            switch item {
+            case let text as Markdown.Text: literal = text.string
+            case let code as InlineCode:
+                literal = code.code
+                attributes[.font] = UIFont.monospacedSystemFont(ofSize: font.pointSize, weight: .regular)
+                attributes[.backgroundColor] = UIColor.tertiarySystemFill
+            case is Strong: traits.insert(.traitBold)
+            case is Emphasis: traits.insert(.traitItalic)
+            case is Strikethrough: attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            case let link as Link: attributes[.link] = safeURL(link.destination)
+            case let image as Markdown.Image:
+                attributes[.link] = safeURL(image.source)
+                if image.childCount == 0 { literal = "Изображение" }
+            case is SoftBreak: literal = " "
+            case is LineBreak: literal = "\n"
+            case let html as InlineHTML: literal = html.rawHTML
+            default:
+                if item.childCount == 0 { literal = item.format() }
+            }
+            if let literal {
+                if attributes[.font] == nil {
+                    attributes[.font] = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(traits))
+                        .map { UIFont(descriptor: $0, size: font.pointSize) } ?? font
+                }
+                output.append(NSAttributedString(string: literal, attributes: attributes))
+            } else {
+                for child in item.children { append(child, traits: traits, attributes: attributes) }
+            }
+        }
+
+        for child in node.children { append(child, traits: traits, attributes: [.foregroundColor: UIColor.label]) }
+        return output
+    }
+
+    private static func safeURL(_ source: String?) -> URL? {
+        guard let source, let url = URL(string: source),
+              let scheme = url.scheme?.lowercased(), ["https", "http", "mailto"].contains(scheme) else { return nil }
+        return url
+    }
+}
+
+final class ChatMessageCell: UITableViewCell {
+    private let card = ChatMarkdown.stack()
+    private let body = ChatMarkdown.stack()
+    private let author = UILabel()
+    private var message: ChatMessage?
+    private var isDraft = false
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        backgroundColor = .clear
+        author.font = .preferredFont(forTextStyle: .caption1)
+        author.adjustsFontForContentSizeCategory = true
+        author.textColor = .secondaryLabel
+        card.spacing = 5
+        card.isLayoutMarginsRelativeArrangement = true
+        card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12)
+        card.layer.cornerRadius = 14
+        card.layer.cornerCurve = .continuous
+        card.addArrangedSubview(author)
+        card.addArrangedSubview(body)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(card)
+        NSLayoutConstraint.activate([
+            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
+            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 3),
+            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -3)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { return nil }
+
+    func configure(_ message: ChatMessage, isDraft: Bool) {
+        if let current = self.message, current.role == message.role, current.text == message.text,
+           current.interrupted == message.interrupted, self.isDraft == isDraft { return }
+        self.message = message
+        self.isDraft = isDraft
+        author.text = message.role == .user ? "Вы" : (message.interrupted ? "ChatGPT · прервано" : "ChatGPT")
+        card.backgroundColor = message.role == .user ? .secondarySystemGroupedBackground : .clear
+        renderBody(message)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if let message, traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory {
+            renderBody(message)
+        }
+    }
+
+    private func renderBody(_ message: ChatMessage) {
+        for view in body.arrangedSubviews { view.removeFromSuperview() }
+        if message.role == .assistant && !isDraft {
+            ChatMarkdown.render(message.text, in: body)
         } else {
-            buffer += line
-            if index < lines.count - 1 { buffer += "\n" }
+            body.addArrangedSubview(ChatMarkdown.plain(message.text))
         }
     }
-    append(buffer, asCode: code)
-    return output.length == 0 ? NSAttributedString(string: source, attributes: [.font: font]) : output
 }

@@ -13,35 +13,13 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        let sections = [
-            ("DOT", "sparkle", "Интеграция DOT пока недоступна."),
-            ("Codex", "terminal", "Интеграция Codex пока недоступна.")
-        ]
         let tabs = UITabBarController()
         let chats = ChatListViewController(auth: auth) { [weak self] in self?.showAccount() }
         let chatNavigation = UINavigationController(rootViewController: chats)
         chatNavigation.tabBarItem = UITabBarItem(title: "Chat", image: UIImage(systemName: "bubble.left"), tag: 0)
-        tabs.viewControllers = [chatNavigation] + sections.map { name, icon, message in
-            let page = UIViewController()
-            page.title = name
-            page.view.backgroundColor = appBackground
-            page.tabBarItem = UITabBarItem(title: name, image: UIImage(systemName: icon), tag: 0)
-            page.navigationItem.rightBarButtonItem = UIBarButtonItem(
-                image: UIImage(systemName: "person.crop.circle"), style: .plain,
-                target: self, action: #selector(showAccount)
-            )
-            page.navigationItem.rightBarButtonItem?.accessibilityLabel = "Аккаунт"
-            let messageLabel = bodyLabel(message)
-            messageLabel.textAlignment = .center
-            page.view.addSubview(messageLabel)
-            let safeArea = page.view.safeAreaLayoutGuide
-            NSLayoutConstraint.activate([
-                messageLabel.leadingAnchor.constraint(equalTo: safeArea.leadingAnchor, constant: 24),
-                messageLabel.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor, constant: -24),
-                messageLabel.centerYAnchor.constraint(equalTo: safeArea.centerYAnchor)
-            ])
-            return UINavigationController(rootViewController: page)
-        }
+        let codex = UINavigationController(rootViewController: CodexCloudViewController())
+        codex.tabBarItem = UITabBarItem(title: "Codex", image: UIImage(systemName: "terminal"), tag: 1)
+        tabs.viewControllers = [chatNavigation, codex]
 
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = tabs

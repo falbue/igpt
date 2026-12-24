@@ -40,14 +40,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         table.separatorStyle = .none
         table.keyboardDismissMode = .interactive
         table.dataSource = self
-        table.register(UITableViewCell.self, forCellReuseIdentifier: "message")
+        table.register(ChatMessageCell.self, forCellReuseIdentifier: "message")
         table.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(table)
 
         composer.font = .preferredFont(forTextStyle: .body)
         composer.adjustsFontForContentSizeCategory = true
         composer.backgroundColor = .secondarySystemBackground
-        composer.layer.cornerRadius = 12
+        composer.layer.cornerRadius = 16
+        composer.layer.cornerCurve = .continuous
+        composer.textContainerInset = UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
         composer.accessibilityLabel = "Сообщение"
         composer.delegate = self
         placeholder.textColor = .secondaryLabel
@@ -88,9 +90,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
             panel.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
             composer.heightAnchor.constraint(equalToConstant: 70),
             submit.widthAnchor.constraint(equalToConstant: 44),
-            placeholder.leadingAnchor.constraint(equalTo: composer.leadingAnchor, constant: 6),
-            placeholder.trailingAnchor.constraint(equalTo: composer.trailingAnchor, constant: -6),
-            placeholder.topAnchor.constraint(equalTo: composer.topAnchor, constant: 8)
+            placeholder.leadingAnchor.constraint(equalTo: composer.leadingAnchor, constant: 13),
+            placeholder.trailingAnchor.constraint(equalTo: composer.trailingAnchor, constant: -13),
+            placeholder.topAnchor.constraint(equalTo: composer.topAnchor, constant: 10)
         ])
         NotificationCenter.default.addObserver(self, selector: #selector(stopOnBackground(_:)),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -345,24 +347,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "message", for: indexPath)
+        let cell = tableView.dequeueReusableCell(withIdentifier: "message", for: indexPath) as! ChatMessageCell
         let isDraft = indexPath.row == chat.messages.count
         let message = isDraft ? ChatMessage(role: .assistant, text: draftReply) : chat.messages[indexPath.row]
-        var content = cell.defaultContentConfiguration()
-        content.text = message.role == .user ? "Вы" : (message.interrupted ? "ChatGPT · прервано" : "ChatGPT")
-        content.textProperties.font = .preferredFont(forTextStyle: .caption1)
-        content.textProperties.color = .secondaryLabel
-        content.secondaryTextProperties.font = .preferredFont(forTextStyle: .body)
-        content.secondaryTextProperties.color = .label
-        content.secondaryTextProperties.numberOfLines = 0
-        if message.role == .assistant && !isDraft {
-            content.secondaryAttributedText = chatMarkdown(message.text)
-        } else {
-            content.secondaryText = message.text
-        }
-        cell.contentConfiguration = content
-        cell.selectionStyle = .none
-        cell.backgroundColor = message.role == .user ? .secondarySystemBackground : .clear
+        cell.configure(message, isDraft: isDraft)
         return cell
     }
 }
