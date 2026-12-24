@@ -224,7 +224,8 @@ final class ChatGPTAuth {
     }
 
     func stream(
-        model: String, messages: [ChatMessage], clientID: String, onDelta: (String) -> Void
+        model: String, effort: ChatReasoningEffort?, messages: [ChatMessage], clientID: String,
+        onDelta: (String) -> Void
     ) async throws -> String {
         let credentials = try await freshCredentials(for: clientID)
         try Task.checkCancellation()
@@ -235,15 +236,16 @@ final class ChatGPTAuth {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("Bearer " + credentials.accessToken, forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONEncoder().encode(ChatResponseRequest(model: model, messages: messages))
+        request.httpBody = try JSONEncoder().encode(ChatResponseRequest(model: model, effort: effort, messages: messages))
 
         do {
             let (bytes, response) = try await http.bytes(for: request)
             defer { bytes.task.cancel() }
             guard let httpResponse = response as? HTTPURLResponse else { throw AuthIssue.network }
             let requestID = httpResponse.value(forHTTPHeaderField: "x-request-id")
+            let status = httpResponse.statusCode
             let decoder = JSONDecoder()
-            guard httpResponse.statusCode == 200 else {
+            guard status == 200 else {
                 struct Failure: Decodable { let error: ChatResponseEvent.Failure? }
                 var body = Data()
                 for try await byte in bytes {
@@ -251,17 +253,22 @@ final class ChatGPTAuth {
                     body.append(byte)
                 }
                 let code = (try? decoder.decode(Failure.self, from: body))?.error?.code
-                let issue = ChatResponseIssue.decode(code: code, status: httpResponse.statusCode)
-                throw ChatServiceFailure(issue: issue, requestID: requestID)
+                let issue = ChatResponseIssue.decode(code: code, status: status)
+                throw ChatServiceFailure(issue: issue, requestID: requestID, status: status)
             }
-            guard httpResponse.mimeType == "text/event-stream" else { throw ChatResponseIssue.unexpected }
+            // The OpenAI direct route can omit Content-Type while still sending valid SSE.
+            guard ChatEventStream.accepts(contentType: httpResponse.value(forHTTPHeaderField: "Content-Type")) else {
+                throw ChatServiceFailure(issue: ChatResponseIssue.invalidStream, requestID: requestID, status: status)
+            }
 
             var events = ChatEventStream()
             var deltaText = ""
             for try await byte in bytes {
                 guard let payload = try events.consume(byte), payload != Data("[DONE]".utf8) else { continue }
                 try Task.checkCancellation()
-                let event = try decoder.decode(ChatResponseEvent.self, from: payload)
+                guard let event = try? decoder.decode(ChatResponseEvent.self, from: payload) else {
+                    throw ChatServiceFailure(issue: ChatResponseIssue.malformedEvent, requestID: requestID, status: status)
+                }
                 switch event.type {
                 case "response.output_text.delta", "response.refusal.delta":
                     if let delta = event.delta {
@@ -277,19 +284,17 @@ final class ChatGPTAuth {
                     return text
                 case "error", "response.failed":
                     throw ChatServiceFailure(issue: ChatResponseIssue.decode(code: event.failureCode),
-                                             requestID: requestID)
+                                             requestID: requestID, status: status)
                 case "response.incomplete":
                     let issue = event.failureCode.map { ChatResponseIssue.decode(code: $0) }
                         ?? ChatResponseIssue.interrupted
-                    throw ChatServiceFailure(issue: issue, requestID: requestID)
+                    throw ChatServiceFailure(issue: issue, requestID: requestID, status: status)
                 default:
                     continue
                 }
             }
             try Task.checkCancellation()
-            throw ChatResponseIssue.interrupted
-        } catch is DecodingError {
-            throw ChatResponseIssue.unexpected
+            throw ChatServiceFailure(issue: ChatResponseIssue.interrupted, requestID: requestID, status: status)
         } catch is URLError {
             try Task.checkCancellation()
             throw AuthIssue.network
@@ -331,6 +336,7 @@ final class ChatGPTAuth {
     private func send(_ url: String, form: [String: String]? = nil, token: String? = nil) async throws -> (Data, Int) {
         var request = URLRequest(url: URL(string: url)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.httpShouldHandleCookies = false
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let form {
             var body = URLComponents()

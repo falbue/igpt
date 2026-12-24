@@ -12,7 +12,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     private let retry = UIButton(type: .system)
     private let reloadModels = UIButton(type: .system)
     private let limits = UIButton(type: .system)
-    private var models: [ChatModel] = []
+    private let modeButton = UIButton(type: .system)
+    private lazy var modeRow = UIStackView(arrangedSubviews: [modeButton, UIView()])
+    private var activeModel: ChatModel?
     private var catalogTask: Task<Void, Never>?
     private var generation: (id: UUID, task: Task<Void, Never>)?
     private var draftReply = ""
@@ -54,15 +56,21 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
 
         configure(submit, "Отправить", action: #selector(sendOrStop))
         configure(retry, "Повторить запрос", action: #selector(retryResponse))
-        configure(reloadModels, "Повторить загрузку моделей", action: #selector(loadModels))
+        configure(reloadModels, "Повторить подключение", action: #selector(loadModels))
         configure(limits, "Лимиты в ChatGPT", action: #selector(openLimits))
+        let modeHeight = modeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        modeHeight.priority = .defaultHigh
+        modeHeight.isActive = true
+        modeButton.showsMenuAsPrimaryAction = true
+        modeButton.accessibilityLabel = "Уровень рассуждения"
+        modeRow.isHidden = true
         status.font = .preferredFont(forTextStyle: .footnote)
         status.textColor = .secondaryLabel
 
         let row = UIStackView(arrangedSubviews: [composer, submit])
         row.alignment = .bottom
         row.spacing = 8
-        let panel = UIStackView(arrangedSubviews: [status, limits, reloadModels, retry, row])
+        let panel = UIStackView(arrangedSubviews: [status, limits, reloadModels, retry, modeRow, row])
         panel.axis = .vertical
         panel.spacing = 4
         panel.translatesAutoresizingMaskIntoConstraints = false
@@ -127,19 +135,29 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
 
     @objc private func loadModels() {
         guard catalogTask == nil else { return }
-        setStatus("Загрузка моделей…")
+        setStatus("Подключение к ChatGPT…")
         catalogTask = Task { [weak self] in
             guard let self else { return }
             defer {
                 catalogTask = nil
                 updateControls()
-                updateModelPicker()
+                updateReasoningPicker()
             }
             do {
                 let credentials = try await auth.freshCredentials(for: history.clientID)
-                models = try await auth.models(for: credentials)
-                if !models.contains(where: { $0.slug == chat.model }) { chat.model = models.first?.slug }
-                setStatus(models.isEmpty ? "Подписка не вернула доступных моделей." : nil)
+                let catalog = try await auth.models(for: credentials)
+                let configurable = catalog.filter { !$0.efforts.isEmpty }
+                let model = configurable.first { $0.slug == chat.model }
+                    ?? configurable.first { $0.slug == "gpt-6.2-sol" }
+                    ?? configurable.first
+                    ?? catalog.first { $0.slug == chat.model }
+                    ?? catalog.first
+                activeModel = model
+                chat.model = model?.slug
+                if chat.reasoningEffort.map({ model?.efforts.contains($0) == true }) != true {
+                    chat.reasoningEffort = model?.efforts.first
+                }
+                setStatus(model == nil ? "Подписка не вернула доступных моделей." : nil)
             } catch {
                 show(error)
             }
@@ -157,7 +175,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
 
     private func updateControls() {
         let generating = generation != nil
-        let available = chat.model != nil && !models.isEmpty
+        let available = activeModel != nil
         submit.setTitle(nil, for: .normal)
         let image = UIImage(systemName: generating ? "stop.fill" : "arrow.up.circle.fill",
                             withConfiguration: UIImage.SymbolConfiguration(textStyle: .title2))
@@ -166,25 +184,37 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         submit.isEnabled = generating || (available && !typedMessage.isEmpty)
         retry.isHidden = generating || !available ||
             !(chat.messages.last?.role == .user || chat.messages.last?.interrupted == true)
-        reloadModels.isHidden = !models.isEmpty || catalogTask != nil
+        reloadModels.isHidden = available || catalogTask != nil
         placeholder.isHidden = !(composer.text ?? "").isEmpty
     }
 
-    private func updateModelPicker() {
-        let options = models.map { model in
-            UIAction(title: model.title, state: model.slug == chat.model ? .on : .off) { [weak self] _ in
-                guard let self else { return }
+    private func updateReasoningPicker() {
+        guard let activeModel else {
+            modeRow.isHidden = true
+            return
+        }
+        let fastest = activeModel.efforts.first
+        let options = activeModel.efforts.map { effort in
+            UIAction(title: effort.title(fastest: fastest), state: effort == chat.reasoningEffort ? .on : .off) {
+                [weak self] _ in
+                guard let self, generation == nil else { return }
                 var updated = chat
-                updated.model = model.slug
-                if save(updated) { updateModelPicker() }
+                updated.reasoningEffort = effort
+                if save(updated) { updateReasoningPicker() }
             }
         }
-        let picker = UIBarButtonItem(title: "Модель", image: nil, primaryAction: nil,
-                                     menu: UIMenu(title: "Модель", children: options))
-        picker.accessibilityValue = models.first(where: { $0.slug == chat.model })?.title
-        picker.isEnabled = generation == nil && !options.isEmpty
-        navigationItem.rightBarButtonItem = picker
-        navigationItem.prompt = picker.accessibilityValue
+        let title = chat.reasoningEffort?.title(fastest: fastest) ?? "По умолчанию"
+        var config = UIButton.Configuration.tinted()
+        config.title = title
+        config.cornerStyle = .capsule
+        config.image = options.count > 1 ? UIImage(systemName: "chevron.down") : nil
+        config.imagePlacement = .trailing
+        config.imagePadding = 6
+        modeButton.configuration = config
+        modeButton.menu = UIMenu(title: "Уровень рассуждения", children: options)
+        modeButton.accessibilityValue = title
+        modeButton.isEnabled = generation == nil && options.count > 1
+        modeRow.isHidden = false
     }
 
     @objc private func sendOrStop() {
@@ -193,18 +223,18 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
             return
         }
         let text = typedMessage
-        guard !text.isEmpty, let model = chat.model, !models.isEmpty else { return }
+        guard !text.isEmpty, let model = activeModel else { return }
         var updated = chat
         updated.add(ChatMessage(role: .user, text: text))
         guard save(updated) else { return }
         composer.text = ""
         composer.resignFirstResponder()
-        startResponse(model: model)
+        startResponse(model: model.slug)
     }
 
     @objc private func retryResponse() {
-        guard generation == nil, !models.isEmpty, let model = chat.model else { return }
-        startResponse(model: model)
+        guard generation == nil, let model = activeModel else { return }
+        startResponse(model: model.slug)
     }
 
     @objc private func openLimits() {
@@ -213,6 +243,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
 
     private func startResponse(model: String) {
         let messages = chat.messages
+        let effort = chat.reasoningEffort
         setStatus("Ожидание ответа…")
         draftReply = ""
         lastRender = 0
@@ -220,7 +251,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         let task = Task { [weak self] in
             guard let self else { return }
             do {
-                let text = try await auth.stream(model: model, messages: messages, clientID: history.clientID) {
+                let text = try await auth.stream(model: model, effort: effort, messages: messages, clientID: history.clientID) {
                     [weak self] delta in
                     if self?.generation?.id == id { self?.receive(delta) }
                 }
@@ -236,7 +267,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         }
         generation = (id, task)
         updateControls()
-        updateModelPicker()
+        updateReasoningPicker()
         updateMessages(follow: true)
     }
 
@@ -257,7 +288,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         draftReply = ""
         generation = nil
         updateControls()
-        updateModelPicker()
+        updateReasoningPicker()
         updateMessages(follow: follow)
     }
 

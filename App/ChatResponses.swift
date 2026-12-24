@@ -1,29 +1,69 @@
 import Foundation
 
+enum ChatReasoningEffort: String, Codable, CaseIterable {
+    case none, minimal, low, medium, high, xhigh, max
+
+    func title(fastest: Self?) -> String {
+        switch self {
+        case .none: return "Instant"
+        case .minimal: return fastest == self ? "Instant" : "Minimal"
+        case .low: return fastest == self ? "Instant" : "Low"
+        case .medium: return "Medium"
+        case .high: return "High"
+        case .xhigh: return "Extra High"
+        case .max: return "Max"
+        }
+    }
+}
+
 struct ChatModel: Decodable {
+    private struct ReasoningLevel: Decodable {
+        let effort: String?
+    }
+
     let slug: String
-    let displayName: String?
     let visibility: String?
-    var title: String { displayName ?? slug }
+    let efforts: [ChatReasoningEffort]
 
     enum CodingKeys: String, CodingKey {
         case slug, visibility
-        case displayName = "display_name"
+        case reasoningLevels = "supported_reasoning_levels"
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        slug = (try? values.decode(String.self, forKey: .slug)) ?? ""
+        visibility = try? values.decode(String.self, forKey: .visibility)
+        let advertised = (try? values.decode([ReasoningLevel].self, forKey: .reasoningLevels))
+            .map { $0.compactMap { $0.effort }.compactMap(ChatReasoningEffort.init(rawValue:)) }
+        // The Responses API documents these levels for these exact model IDs.
+        let documented: [ChatReasoningEffort]
+        switch slug {
+        case "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra":
+            documented = [.low, .medium, .high, .xhigh, .max]
+        default:
+            documented = []
+        }
+        let supported = advertised ?? documented
+        efforts = ChatReasoningEffort.allCases.filter { supported.contains($0) }
     }
 }
 
 enum ChatResponseIssue: LocalizedError, Equatable {
-    case usageLimit, temporarilyUnavailable, invalidRequest, ineligible, interrupted, empty, unexpected
+    case usageLimit, temporarilyUnavailable, invalidRequest, ineligible, interrupted, empty
+    case invalidStream, malformedEvent, unexpected
 
     var errorDescription: String? {
         switch self {
         case .usageLimit: return "Достигнут лимит использования подписки ChatGPT."
         case .temporarilyUnavailable: return "ChatGPT временно недоступен. Повторите попытку позже."
-        case .invalidRequest: return "Модель не приняла запрос. Попробуйте другую модель или сократите сообщение."
+        case .invalidRequest: return "ChatGPT не принял запрос. Попробуйте снизить уровень рассуждения или сократить сообщение."
         case .ineligible: return "OpenAI не разрешил запрос для этого аккаунта или рабочего пространства."
         case .interrupted: return "Ответ прервался до завершения."
         case .empty: return "ChatGPT не вернул текст ответа."
-        case .unexpected: return "OpenAI вернул неожиданный ответ."
+        case .invalidStream: return "OpenAI не открыл поток текстового ответа."
+        case .malformedEvent: return "Не удалось прочитать событие в потоке ответа OpenAI."
+        case .unexpected: return "OpenAI не смог выполнить запрос."
         }
     }
 
@@ -51,33 +91,53 @@ enum ChatResponseIssue: LocalizedError, Equatable {
 struct ChatServiceFailure: LocalizedError {
     let issue: Error
     let requestID: String?
+    let status: Int
 
     var errorDescription: String? {
         let message = (issue as? LocalizedError)?.errorDescription ?? "Не удалось выполнить запрос."
-        guard let requestID else { return message }
-        return message + "\nID запроса: " + requestID
+        let details = requestID.map { "HTTP \(status) · ID запроса: \($0)" } ?? "HTTP \(status)"
+        return message + "\n" + details
     }
 }
 
 struct ChatResponseRequest: Encodable {
+    struct Reasoning: Encodable {
+        let effort: ChatReasoningEffort
+    }
+
     struct Message: Encodable {
         let role: ChatMessage.Role
         let content: String
     }
 
     let model: String
+    let reasoning: Reasoning?
     let input: [Message]
     let stream = true
     let store = false
 
-    init(model: String, messages: [ChatMessage]) {
+    init(model: String, effort: ChatReasoningEffort?, messages: [ChatMessage]) {
         self.model = model
+        reasoning = effort.map { Reasoning(effort: $0) }
         input = messages.filter { !$0.interrupted }.map { Message(role: $0.role, content: $0.text) }
     }
 }
 
 struct ChatResponseEvent: Decodable {
-    struct Failure: Decodable { let code: String? }
+    struct Failure: Decodable {
+        let code: String?
+
+        private enum CodingKeys: String, CodingKey { case code }
+
+        init(from decoder: Decoder) throws {
+            if let value = try? decoder.singleValueContainer().decode(String.self) {
+                code = value
+            } else {
+                code = try? decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .code)
+            }
+        }
+    }
+
     struct Response: Decodable {
         struct Item: Decodable {
             struct Part: Decodable {
@@ -86,6 +146,13 @@ struct ChatResponseEvent: Decodable {
                 let refusal: String?
             }
             let content: [Part]?
+
+            private enum CodingKeys: String, CodingKey { case content }
+
+            init(from decoder: Decoder) throws {
+                let values = try decoder.container(keyedBy: CodingKeys.self)
+                content = try? values.decode([Part].self, forKey: .content)
+            }
         }
         let error: Failure?
         let output: [Item]?
@@ -110,6 +177,23 @@ struct ChatResponseEvent: Decodable {
     let error: Failure?
     let response: Response?
 
+    private enum CodingKeys: String, CodingKey { case type, delta, code, error, response }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        type = try values.decodeIfPresent(String.self, forKey: .type)
+            ?? (values.contains(.error) || values.contains(.code) ? "error" : "")
+        delta = try? values.decode(String.self, forKey: .delta)
+        code = try? values.decode(String.self, forKey: .code)
+        error = try? values.decode(Failure.self, forKey: .error)
+        switch type {
+        case "response.completed", "response.failed", "response.incomplete":
+            response = try? values.decode(Response.self, forKey: .response)
+        default:
+            response = nil
+        }
+    }
+
     var failureCode: String? { code ?? error?.code ?? response?.error?.code }
 }
 
@@ -120,6 +204,13 @@ struct ChatEventStream {
     private var previousWasCR = false
     private static let dataPrefix = Data("data:".utf8)
 
+    static func accepts(contentType: String?) -> Bool {
+        guard let contentType else { return true }
+        let mediaType = contentType.components(separatedBy: ";")[0]
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return mediaType.isEmpty || mediaType == "text/event-stream"
+    }
+
     mutating func consume(_ byte: UInt8) throws -> Data? {
         if byte == 10 && previousWasCR {
             previousWasCR = false
@@ -127,7 +218,7 @@ struct ChatEventStream {
         }
         previousWasCR = byte == 13
         guard byte == 10 || byte == 13 else {
-            guard line.count + event.count < 4 * 1024 * 1024 else { throw ChatResponseIssue.unexpected }
+            guard line.count + event.count < 4 * 1024 * 1024 else { throw ChatResponseIssue.malformedEvent }
             line.append(byte)
             return nil
         }
