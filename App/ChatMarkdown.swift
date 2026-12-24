@@ -24,7 +24,7 @@ enum ChatMarkdown {
 
     static func plain(_ text: String, style: UIFont.TextStyle = .body) -> UITextView {
         textView(NSAttributedString(string: text, attributes: [
-            .font: UIFont.preferredFont(forTextStyle: style), .foregroundColor: UIColor.label
+            .font: style == .body ? ChatPreferences.bodyFont() : UIFont.preferredFont(forTextStyle: style), .foregroundColor: UIColor.label
         ]))
     }
 
@@ -104,7 +104,7 @@ enum ChatMarkdown {
             let marker = item?.checkbox.map { $0 == .checked ? "☑︎" : "☐" }
                 ?? start.map { "\($0 &+ UInt(index))." } ?? "•"
             let bullet = UILabel()
-            bullet.font = .preferredFont(forTextStyle: .body)
+            bullet.font = ChatPreferences.bodyFont()
             bullet.text = marker
             bullet.setContentHuggingPriority(.required, for: .horizontal)
             bullet.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -121,7 +121,7 @@ enum ChatMarkdown {
     private static func codeView(_ code: String, language: String?) -> UIView {
         let body = stack()
         if let language, !language.isEmpty { body.addArrangedSubview(plain(language, style: .caption1)) }
-        let font = UIFont.preferredFont(forTextStyle: .body)
+        let font = ChatPreferences.bodyFont()
         let text = NSAttributedString(string: code, attributes: [
             .font: UIFont.monospacedSystemFont(ofSize: font.pointSize, weight: .regular),
             .foregroundColor: UIColor.label
@@ -182,8 +182,9 @@ enum ChatMarkdown {
         return scroll
     }
 
-    private static func inline(_ node: Markup, font: UIFont = .preferredFont(forTextStyle: .body),
+    private static func inline(_ node: Markup, font: UIFont? = nil,
                                traits: UIFontDescriptor.SymbolicTraits = []) -> NSAttributedString {
+        let font = font ?? ChatPreferences.bodyFont()
         let output = NSMutableAttributedString(string: "")
 
         func append(_ item: Markup, traits: UIFontDescriptor.SymbolicTraits,
@@ -328,7 +329,7 @@ final class ChatMessageCell: UITableViewCell {
 
     func configure(_ message: ChatMessage) {
         if let current = self.message, current.role == message.role, current.text == message.text,
-           current.interrupted == message.interrupted { return }
+           current.interrupted == message.interrupted, current.attachments == message.attachments { return }
         if self.message?.role != message.role {
             clearBody()
             NSLayoutConstraint.deactivate(responseEdges + userEdges)
@@ -371,11 +372,26 @@ final class ChatMessageCell: UITableViewCell {
             clearBody()
             card.backgroundColor = .secondarySystemGroupedBackground
             card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12)
-            let font = UIFont.preferredFont(forTextStyle: .body)
-            let width = message.text.components(separatedBy: .newlines)
-                .map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-            userWidth.constant = ceil(width) + 25
-            card.addArrangedSubview(ChatMarkdown.plain(message.text))
+            let font = ChatPreferences.bodyFont()
+            let files = message.attachments ?? []
+            let names = files.map {
+                switch $0.kind {
+                case .audio: return $0.name
+                case .image: return "Фото: " + $0.name
+                case .pdf, .text: return "Файл: " + $0.name
+                }
+            }
+            let lines = message.text.components(separatedBy: .newlines) + names
+            let width = lines.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+            userWidth.constant = max(ceil(width) + 25, files.contains { $0.kind == .audio } ? 165 : 0)
+            if !message.text.isEmpty { card.addArrangedSubview(ChatMarkdown.plain(message.text)) }
+            for (file, name) in zip(files, names) {
+                if file.kind == .audio {
+                    card.addArrangedSubview(ChatVoicePlaybackButton(recording: file.data))
+                } else {
+                    card.addArrangedSubview(ChatMarkdown.plain(name, style: .footnote))
+                }
+            }
         }
     }
 }

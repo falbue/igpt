@@ -13,17 +13,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        let tabs = UITabBarController()
         let chats = ChatListViewController(auth: auth) { [weak self] in self?.showAccount() }
         let chatNavigation = UINavigationController(rootViewController: chats)
-        chatNavigation.tabBarItem = UITabBarItem(title: "Chat", image: UIImage(systemName: "bubble.left"), tag: 0)
-        let codex = UINavigationController(rootViewController: CodexCloudViewController())
-        codex.tabBarItem = UITabBarItem(title: "Codex", image: UIImage(systemName: "terminal"), tag: 1)
-        tabs.viewControllers = [chatNavigation, codex]
 
         let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = tabs
-        window.overrideUserInterfaceStyle = oledEnabled ? .dark : .unspecified
+        window.rootViewController = chatNavigation
+        ChatPreferences.apply(to: window)
         window.makeKeyAndVisible()
         self.window = window
         return true
@@ -34,13 +29,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 }
 
-private var oledEnabled: Bool {
-    UserDefaults.standard.bool(forKey: "oled")
-}
-
 var appBackground: UIColor {
     UIColor { traits in
-        if oledEnabled && traits.userInterfaceStyle == .dark { return .black }
+        if ChatPreferences.theme == .oled && traits.userInterfaceStyle == .dark { return .black }
         return .systemBackground.resolvedColor(with: traits)
     }
 }
@@ -62,6 +53,7 @@ final class AccountViewController: UIViewController {
     private var statusMessage: String?
     private var confirmedPlan: (clientID: String, expiresAt: Date)?
     private let stack = UIStackView()
+    private var models: [ChatModel] = []
 
     init(auth: ChatGPTAuth) {
         self.auth = auth
@@ -108,6 +100,7 @@ final class AccountViewController: UIViewController {
     private func restore() {
         perform { [self] in
             accounts = nil
+            models = []
             accounts = try ChatGPTAccounts.load()
             guard let clientID = accounts?.current?.clientID else {
                 confirmedPlan = nil
@@ -136,7 +129,7 @@ final class AccountViewController: UIViewController {
 
     private func verifyPlan(for credentials: ChatGPTCredentials) async throws {
         guard auth.allowsPlan(credentials), !isPlanConfirmed(for: credentials) else { return }
-        _ = try await auth.models(for: credentials)
+        models = try await auth.models(for: credentials)
         confirmedPlan = (credentials.clientID, credentials.expiresAt)
     }
 
@@ -161,6 +154,7 @@ final class AccountViewController: UIViewController {
         guard var updated = accounts, let credentials = updated.credentials else { return }
         perform { [self] in
             let revoked = await auth.revoke(credentials)
+            models = []
             updated.credentials = nil
             try save(updated)
             confirmedPlan = nil
@@ -188,7 +182,7 @@ final class AccountViewController: UIViewController {
     }
 
     private func render() {
-        view.backgroundColor = oledEnabled ? appBackground : .systemGroupedBackground
+        view.backgroundColor = ChatPreferences.theme == .oled ? appBackground : .systemGroupedBackground
         navigationItem.rightBarButtonItem?.isEnabled = !busy
         for item in stack.arrangedSubviews { item.removeFromSuperview() }
 
@@ -232,19 +226,71 @@ final class AccountViewController: UIViewController {
         } else if statusMessage != nil {
             addButton("Повторить", in: account) { $0.restore() }
         }
-        let oledSwitch = UISwitch()
-        oledSwitch.isOn = oledEnabled
-        oledSwitch.accessibilityLabel = "OLED-режим"
-        oledSwitch.addTarget(self, action: #selector(toggleOLED(_:)), for: .valueChanged)
-        let appearance = UIStackView(arrangedSubviews: [bodyLabel("OLED-режим"), oledSwitch])
-        appearance.alignment = .center
-        appearance.spacing = 12
-        oledSwitch.setContentHuggingPriority(.required, for: .horizontal)
-        addSection("Оформление").addArrangedSubview(appearance)
+        if let current = accounts?.current, !models.isEmpty {
+            let modelGroup = addSection("Чат")
+            let selected = ChatPreferences.preferredModel(for: current.clientID)
+            let options = [("Автоматически", nil as String?)] + models.map { ($0.slug, Optional($0.slug)) }
+            addChoice("Модель по умолчанию", selection: selected ?? "Автоматически",
+                      options: options.map { ($0.0, $0.1 == selected) }, in: modelGroup) { index in
+                ChatPreferences.setPreferredModel(options[index].1, for: current.clientID)
+            }
+        }
+
+        let appearance = addSection("Оформление")
+        let themes = ChatPreferences.Theme.allCases
+        addChoice("Тема", selection: ChatPreferences.theme.rawValue,
+                  options: themes.map { ($0.rawValue, $0 == ChatPreferences.theme) }, in: appearance) { index in
+            ChatPreferences.theme = themes[index]
+        }
+        let accents = ChatPreferences.Accent.allCases
+        addChoice("Акцент", selection: ChatPreferences.accent.rawValue,
+                  options: accents.map { ($0.rawValue, $0 == ChatPreferences.accent) }, in: appearance) { index in
+            ChatPreferences.accent = accents[index]
+        }
+        let textSizes = ChatPreferences.TextSize.allCases
+        addChoice("Текст чата", selection: ChatPreferences.textSize.rawValue,
+                  options: textSizes.map { ($0.rawValue, $0 == ChatPreferences.textSize) }, in: appearance) { index in
+            ChatPreferences.textSize = textSizes[index]
+        }
+        let follow = UISwitch()
+        follow.isOn = ChatPreferences.followsResponse
+        follow.accessibilityLabel = "Автопрокрутка ответа"
+        follow.addAction(UIAction { [weak follow] _ in
+            if let follow { ChatPreferences.followsResponse = follow.isOn }
+        }, for: .valueChanged)
+        let toggle = UIStackView(arrangedSubviews: [bodyLabel("Автопрокрутка ответа"), follow])
+        toggle.alignment = .center
+        toggle.spacing = 12
+        follow.setContentHuggingPriority(.required, for: .horizontal)
+        appearance.addArrangedSubview(toggle)
         if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
             addSection("О приложении").addArrangedSubview(settingsDetail("igpt \(version) · сборка \(build)"))
         }
+    }
+
+    private func addChoice(_ title: String, selection: String, options: [(String, Bool)], in section: UIStackView,
+                           onSelect: @escaping (Int) -> Void) {
+        var config = UIButton.Configuration.gray()
+        config.title = title
+        config.subtitle = selection
+        config.titleAlignment = .leading
+        config.image = UIImage(systemName: "chevron.up.chevron.down")
+        config.imagePlacement = .trailing
+        config.imagePadding = 12
+        let control = UIButton(configuration: config)
+        control.contentHorizontalAlignment = .fill
+        control.showsMenuAsPrimaryAction = true
+        control.menu = UIMenu(title: title, children: options.enumerated().map { index, item in
+            UIAction(title: item.0, state: item.1 ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                onSelect(index)
+                ChatPreferences.apply(to: self.view.window)
+                self.render()
+            }
+        })
+        control.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        section.addArrangedSubview(control)
     }
 
     private func addSection(_ title: String) -> UIStackView {
@@ -285,18 +331,6 @@ final class AccountViewController: UIViewController {
         })
         section.addArrangedSubview(button)
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-    }
-
-    @objc private func toggleOLED(_ sender: UISwitch) {
-        UserDefaults.standard.set(sender.isOn, forKey: "oled")
-        view.window?.overrideUserInterfaceStyle = sender.isOn ? .dark : .unspecified
-        render()
-        // Force a new color resolution even if the system was already in dark mode.
-        if let tabs = view.window?.rootViewController as? UITabBarController {
-            for case let navigation as UINavigationController in tabs.viewControllers ?? [] {
-                navigation.viewControllers.first?.view.backgroundColor = appBackground
-            }
-        }
     }
 
     @objc private func close() {

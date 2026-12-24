@@ -45,7 +45,7 @@ enum ChatResponseIssue: LocalizedError, Equatable {
         switch self {
         case .usageLimit: return "Достигнут лимит использования подписки ChatGPT."
         case .temporarilyUnavailable: return "ChatGPT временно недоступен. Повторите попытку позже."
-        case .invalidRequest: return "ChatGPT не принял запрос. Попробуйте снизить уровень рассуждения или сократить сообщение."
+        case .invalidRequest: return "ChatGPT не принял запрос. Попробуйте другую модель, уменьшите сообщение или уберите вложение."
         case .ineligible: return "OpenAI не разрешил запрос для этого аккаунта или рабочего пространства."
         case .interrupted: return "Ответ прервался до завершения."
         case .empty: return "ChatGPT не вернул текст ответа."
@@ -95,7 +95,38 @@ struct ChatResponseRequest: Encodable {
 
     struct Message: Encodable {
         let role: ChatMessage.Role
-        let content: String
+        let text: String
+        let attachments: [ChatAttachment]
+
+        private enum CodingKeys: String, CodingKey { case role, content }
+
+        func encode(to encoder: Encoder) throws {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(role, forKey: .role)
+            guard !attachments.isEmpty else {
+                try fields.encode(text, forKey: .content)
+                return
+            }
+            var parts = [[String: String]]()
+            if !text.isEmpty { parts.append(["type": "input_text", "text": text]) }
+            for item in attachments {
+                switch item.kind {
+                case .image:
+                    parts.append(["type": "input_image", "detail": "auto",
+                                  "image_url": "data:image/jpeg;base64," + item.data.base64EncodedString()])
+                case .pdf:
+                    parts.append(["type": "input_file", "filename": item.name,
+                                  "file_data": "data:application/pdf;base64," + item.data.base64EncodedString()])
+                case .audio:
+                    parts.append(["type": "input_file", "filename": "voice.wav",
+                                  "file_data": "data:audio/wav;base64," + item.data.base64EncodedString()])
+                case .text:
+                    let contents = String(decoding: item.data, as: UTF8.self)
+                    parts.append(["type": "input_text", "text": "Вложение: \(item.name)\n\(contents)"])
+                }
+            }
+            try fields.encode(parts, forKey: .content)
+        }
     }
 
     let model: String
@@ -107,7 +138,9 @@ struct ChatResponseRequest: Encodable {
     init(model: String, effort: ChatReasoningEffort?, messages: [ChatMessage]) {
         self.model = model
         reasoning = effort.map { Reasoning(effort: $0) }
-        input = messages.filter { !$0.interrupted }.map { Message(role: $0.role, content: $0.text) }
+        input = messages.filter { !$0.interrupted }.map {
+            Message(role: $0.role, text: $0.text, attachments: $0.role == .user ? $0.attachments ?? [] : [])
+        }
     }
 }
 

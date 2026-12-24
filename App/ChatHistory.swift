@@ -1,5 +1,18 @@
 import Foundation
 
+struct ChatAttachment: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable { case image, pdf, text, audio }
+
+    static let maxFileBytes = 5 * 1024 * 1024
+    static let maxConversationBytes = 12 * 1024 * 1024
+    static let maxTextBytes = 128 * 1024
+    static let maxPerMessage = 4
+
+    let name: String
+    let kind: Kind
+    let data: Data
+}
+
 struct ChatMessage: Codable {
     enum Role: String, Codable {
         case user, assistant
@@ -8,6 +21,7 @@ struct ChatMessage: Codable {
     let role: Role
     let text: String
     var interrupted = false
+    var attachments: [ChatAttachment]? = nil
 }
 
 struct ChatRecord: Codable {
@@ -24,7 +38,7 @@ struct ChatRecord: Codable {
     mutating func add(_ message: ChatMessage) {
         if messages.isEmpty && message.role == .user {
             let text = message.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            summary.title = String(text.prefix(64))
+            summary.title = String((text.isEmpty ? message.attachments?.first?.name ?? "Новый чат" : text).prefix(64))
         }
         messages.append(message)
         summary.updatedAt = Date()
