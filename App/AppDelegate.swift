@@ -3,21 +3,25 @@ import UIKit
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
+    private let auth = ChatGPTAuth()
     private lazy var accountNavigation: UINavigationController = {
-        let navigation = UINavigationController(rootViewController: AccountViewController())
+        let navigation = UINavigationController(rootViewController: AccountViewController(auth: auth))
         navigation.isModalInPresentation = true
+        navigation.modalPresentationStyle = .fullScreen
         return navigation
     }()
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let sections = [
-            ("Chat", "bubble.left", "Чаты пока недоступны."),
             ("DOT", "sparkle", "Интеграция DOT пока недоступна."),
             ("Codex", "terminal", "Интеграция Codex пока недоступна.")
         ]
         let tabs = UITabBarController()
-        tabs.viewControllers = sections.map { name, icon, message in
+        let chats = ChatListViewController(auth: auth) { [weak self] in self?.showAccount() }
+        let chatNavigation = UINavigationController(rootViewController: chats)
+        chatNavigation.tabBarItem = UITabBarItem(title: "Chat", image: UIImage(systemName: "bubble.left"), tag: 0)
+        tabs.viewControllers = [chatNavigation] + sections.map { name, icon, message in
             let page = UIViewController()
             page.title = name
             page.view.backgroundColor = appBackground
@@ -56,14 +60,14 @@ private var oledEnabled: Bool {
     UserDefaults.standard.bool(forKey: "oled")
 }
 
-private var appBackground: UIColor {
+var appBackground: UIColor {
     UIColor { traits in
         if oledEnabled && traits.userInterfaceStyle == .dark { return .black }
         return .systemBackground.resolvedColor(with: traits)
     }
 }
 
-private func bodyLabel(_ text: String? = nil) -> UILabel {
+func bodyLabel(_ text: String? = nil) -> UILabel {
     let label = UILabel()
     label.text = text
     label.font = .preferredFont(forTextStyle: .body)
@@ -74,12 +78,20 @@ private func bodyLabel(_ text: String? = nil) -> UILabel {
 }
 
 final class AccountViewController: UIViewController {
-    private let auth = ChatGPTAuth()
+    private let auth: ChatGPTAuth
     private var accounts: ChatGPTAccounts?
     private var busy = false
     private var statusMessage: String?
     private var confirmedPlan: (clientID: String, expiresAt: Date)?
     private let stack = UIStackView()
+
+    init(auth: ChatGPTAuth) {
+        self.auth = auth
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { return nil }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -119,11 +131,12 @@ final class AccountViewController: UIViewController {
         perform { [self] in
             accounts = nil
             accounts = try ChatGPTAccounts.load()
-            guard accounts?.credentials != nil else {
+            guard let clientID = accounts?.current?.clientID else {
                 confirmedPlan = nil
                 return
             }
-            let credentials = try await freshCredentials()
+            defer { accounts = (try? ChatGPTAccounts.load()) ?? accounts }
+            let credentials = try await auth.freshCredentials(for: clientID)
             try await verifyPlan(for: credentials)
         }
     }
@@ -137,22 +150,6 @@ final class AccountViewController: UIViewController {
         accounts = updated
     }
 
-    private func freshCredentials() async throws -> ChatGPTCredentials {
-        guard var updated = accounts, let credentials = updated.credentials else { throw AuthIssue.invalidGrant }
-        if credentials.expiresAt.timeIntervalSinceNow > 30 { return credentials }
-        do {
-            let refreshed = try await auth.refresh(credentials)
-            updated.credentials = refreshed
-            try save(updated)
-            return refreshed
-        } catch AuthIssue.invalidGrant {
-            updated.credentials = nil
-            try save(updated)
-            confirmedPlan = nil
-            throw AuthIssue.invalidGrant
-        }
-    }
-
     private func isPlanConfirmed(for credentials: ChatGPTCredentials) -> Bool {
         confirmedPlan?.clientID == credentials.clientID &&
             confirmedPlan?.expiresAt == credentials.expiresAt &&
@@ -161,7 +158,7 @@ final class AccountViewController: UIViewController {
 
     private func verifyPlan(for credentials: ChatGPTCredentials) async throws {
         guard auth.allowsPlan(credentials), !isPlanConfirmed(for: credentials) else { return }
-        try await auth.checkPlan(credentials)
+        _ = try await auth.models(for: credentials)
         confirmedPlan = (credentials.clientID, credentials.expiresAt)
     }
 

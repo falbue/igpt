@@ -85,6 +85,7 @@ final class ChatGPTAuth {
     private static let scopes = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 
     private let http = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+    private var renewal: (clientID: String, task: Task<ChatGPTCredentials, Error>)?
 
     private struct TokenResponse: Decodable {
         let id_token: String?
@@ -162,7 +163,46 @@ final class ChatGPTAuth {
         }
     }
 
-    func refresh(_ credentials: ChatGPTCredentials) async throws -> ChatGPTCredentials {
+    func freshCredentials(for clientID: String) async throws -> ChatGPTCredentials {
+        let saved = try ChatGPTAccounts.load()
+        guard let credentials = saved.credentials, saved.current?.clientID == clientID else {
+            throw AuthIssue.invalidGrant
+        }
+        if credentials.expiresAt.timeIntervalSinceNow > 30 { return credentials }
+        if let renewal {
+            guard renewal.clientID == clientID else { throw AuthIssue.invalidGrant }
+            return try await renewal.task.value
+        }
+
+        let task = Task { try await self.renew(credentials) }
+        renewal = (clientID, task)
+        defer { renewal = nil }
+        return try await task.value
+    }
+
+    private func renew(_ credentials: ChatGPTCredentials) async throws -> ChatGPTCredentials {
+        let replacement: ChatGPTCredentials
+        do {
+            replacement = try await refresh(credentials)
+        } catch AuthIssue.invalidGrant {
+            try saveRenewal(nil, replacing: credentials)
+            throw AuthIssue.invalidGrant
+        }
+        try saveRenewal(replacement, replacing: credentials)
+        return replacement
+    }
+
+    private func saveRenewal(_ replacement: ChatGPTCredentials?, replacing previous: ChatGPTCredentials) throws {
+        var saved = try ChatGPTAccounts.load()
+        guard saved.credentials?.clientID == previous.clientID,
+              saved.credentials?.refreshToken == previous.refreshToken else {
+            throw AuthIssue.invalidGrant
+        }
+        saved.credentials = replacement
+        try saved.save()
+    }
+
+    private func refresh(_ credentials: ChatGPTCredentials) async throws -> ChatGPTCredentials {
         let tokens = try await token([
             "grant_type": "refresh_token", "client_id": credentials.clientID,
             "refresh_token": credentials.refreshToken, "resource": Self.resource
@@ -175,14 +215,85 @@ final class ChatGPTAuth {
         return scopes.contains(Substring(Self.planScope)) && scopes.contains("resource.invoke")
     }
 
-    func checkPlan(_ credentials: ChatGPTCredentials) async throws {
+    func models(for credentials: ChatGPTCredentials) async throws -> [ChatModel] {
         guard allowsPlan(credentials) else { throw AuthIssue.permission }
         let data = try await get(Self.resource + "/models", token: credentials.accessToken)
-        struct ModelCatalog: Decodable {
-            struct Model: Decodable { let slug: String }
-            let models: [Model]
+        struct ModelCatalog: Decodable { let models: [ChatModel] }
+        return try JSONDecoder().decode(ModelCatalog.self, from: data).models
+            .filter { $0.visibility == "list" && !$0.slug.isEmpty }
+    }
+
+    func stream(
+        model: String, messages: [ChatMessage], clientID: String, onDelta: (String) -> Void
+    ) async throws -> String {
+        let credentials = try await freshCredentials(for: clientID)
+        try Task.checkCancellation()
+        guard allowsPlan(credentials) else { throw AuthIssue.permission }
+        var request = URLRequest(url: URL(string: Self.resource + "/responses")!, timeoutInterval: 90)
+        request.httpMethod = "POST"
+        request.httpShouldHandleCookies = false
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer " + credentials.accessToken, forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(ChatResponseRequest(model: model, messages: messages))
+
+        do {
+            let (bytes, response) = try await http.bytes(for: request)
+            defer { bytes.task.cancel() }
+            guard let httpResponse = response as? HTTPURLResponse else { throw AuthIssue.network }
+            let requestID = httpResponse.value(forHTTPHeaderField: "x-request-id")
+            let decoder = JSONDecoder()
+            guard httpResponse.statusCode == 200 else {
+                struct Failure: Decodable { let error: ChatResponseEvent.Failure? }
+                var body = Data()
+                for try await byte in bytes {
+                    if body.count >= 32 * 1024 { break }
+                    body.append(byte)
+                }
+                let code = (try? decoder.decode(Failure.self, from: body))?.error?.code
+                let issue = ChatResponseIssue.decode(code: code, status: httpResponse.statusCode)
+                throw ChatServiceFailure(issue: issue, requestID: requestID)
+            }
+            guard httpResponse.mimeType == "text/event-stream" else { throw ChatResponseIssue.unexpected }
+
+            var events = ChatEventStream()
+            var deltaText = ""
+            for try await byte in bytes {
+                guard let payload = try events.consume(byte), payload != Data("[DONE]".utf8) else { continue }
+                try Task.checkCancellation()
+                let event = try decoder.decode(ChatResponseEvent.self, from: payload)
+                switch event.type {
+                case "response.output_text.delta", "response.refusal.delta":
+                    if let delta = event.delta {
+                        deltaText.append(delta)
+                        onDelta(delta)
+                    }
+                case "response.completed":
+                    let final = event.response?.text ?? ""
+                    let text = final.isEmpty ? deltaText : final
+                    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        throw ChatResponseIssue.empty
+                    }
+                    return text
+                case "error", "response.failed":
+                    throw ChatServiceFailure(issue: ChatResponseIssue.decode(code: event.failureCode),
+                                             requestID: requestID)
+                case "response.incomplete":
+                    let issue = event.failureCode.map { ChatResponseIssue.decode(code: $0) }
+                        ?? ChatResponseIssue.interrupted
+                    throw ChatServiceFailure(issue: issue, requestID: requestID)
+                default:
+                    continue
+                }
+            }
+            try Task.checkCancellation()
+            throw ChatResponseIssue.interrupted
+        } catch is DecodingError {
+            throw ChatResponseIssue.unexpected
+        } catch is URLError {
+            try Task.checkCancellation()
+            throw AuthIssue.network
         }
-        _ = try JSONDecoder().decode(ModelCatalog.self, from: data)
     }
 
     func revoke(_ credentials: ChatGPTCredentials) async -> Bool {
