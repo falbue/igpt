@@ -3,8 +3,9 @@ import UIKit
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
+    private let account = AccountViewController()
     private lazy var accountNavigation: UINavigationController = {
-        let navigation = UINavigationController(rootViewController: AccountViewController())
+        let navigation = UINavigationController(rootViewController: account)
         navigation.isModalInPresentation = true
         return navigation
     }()
@@ -17,16 +18,21 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             ("Codex", "terminal", "Интеграция Codex пока недоступна.")
         ]
         let tabs = UITabBarController()
-        tabs.viewControllers = sections.map { name, icon, message in
+        tabs.viewControllers = sections.enumerated().map { index, section in
+            let (name, icon, message) = section
             let page = UIViewController()
             page.title = name
             page.view.backgroundColor = appBackground
             page.tabBarItem = UITabBarItem(title: name, image: UIImage(systemName: icon), tag: 0)
-            page.navigationItem.rightBarButtonItem = UIBarButtonItem(
-                image: UIImage(systemName: "person.crop.circle"), style: .plain,
-                target: self, action: #selector(showAccount)
-            )
-            page.navigationItem.rightBarButtonItem?.accessibilityLabel = "Аккаунт"
+            if index == 0 {
+                page.navigationItem.rightBarButtonItem = chatAccountButton()
+            } else {
+                page.navigationItem.rightBarButtonItem = UIBarButtonItem(
+                    image: UIImage(systemName: "person.crop.circle"), style: .plain,
+                    target: self, action: #selector(showAccount)
+                )
+                page.navigationItem.rightBarButtonItem?.accessibilityLabel = "Аккаунт"
+            }
             let messageLabel = bodyLabel(message)
             messageLabel.textAlignment = .center
             page.view.addSubview(messageLabel)
@@ -44,7 +50,26 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         window.overrideUserInterfaceStyle = oledEnabled ? .dark : .unspecified
         window.makeKeyAndVisible()
         self.window = window
+        account.loadSavedAvatar()
         return true
+    }
+
+    private func chatAccountButton() -> UIBarButtonItem {
+        let button = UIButton(type: .system)
+        button.accessibilityLabel = "Аккаунт и лимиты"
+        button.addTarget(self, action: #selector(showAccount), for: .touchUpInside)
+        let avatar = AccountAvatarView(diameter: 32)
+        button.addSubview(avatar)
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 44),
+            button.heightAnchor.constraint(equalToConstant: 44),
+            avatar.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            avatar.centerYAnchor.constraint(equalTo: button.centerYAnchor)
+        ])
+        account.onAvatarChange = { [weak avatar] identity, image in
+            avatar?.update(identity: identity, image: image)
+        }
+        return UIBarButtonItem(customView: button)
     }
 
     @objc private func showAccount() {
@@ -74,12 +99,18 @@ private func bodyLabel(_ text: String? = nil) -> UILabel {
 }
 
 final class AccountViewController: UIViewController {
+    var onAvatarChange: ((OpenAIIdentity?, UIImage?) -> Void)?
+
     private let auth = ChatGPTAuth()
     private var accounts: ChatGPTAccounts?
     private var busy = false
     private var statusMessage: String?
     private var confirmedPlan: (clientID: String, expiresAt: Date)?
     private let stack = UIStackView()
+    private let profileAvatar = AccountAvatarView(diameter: 56)
+    private var avatarAccount: ChatGPTAccount?
+    private var avatarImage: UIImage?
+    private var avatarTask: Task<Void, Never>?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -118,7 +149,9 @@ final class AccountViewController: UIViewController {
     private func restore() {
         perform { [self] in
             accounts = nil
-            accounts = try ChatGPTAccounts.load()
+            let restored = try ChatGPTAccounts.load()
+            accounts = restored
+            updateAvatar(for: restored.current)
             guard accounts?.credentials != nil else {
                 confirmedPlan = nil
                 return
@@ -135,6 +168,37 @@ final class AccountViewController: UIViewController {
     private func save(_ updated: ChatGPTAccounts) throws {
         try updated.save()
         accounts = updated
+        updateAvatar(for: updated.current)
+    }
+
+    func loadSavedAvatar() {
+        updateAvatar(for: (try? ChatGPTAccounts.load())?.current)
+    }
+
+    private func updateAvatar(for account: ChatGPTAccount?) {
+        let address = account?.identity.picture
+        let needsPhoto = avatarAccount?.clientID != account?.clientID || avatarAccount?.identity.picture != address
+        avatarAccount = account
+        if needsPhoto {
+            avatarTask?.cancel()
+            avatarTask = nil
+            avatarImage = nil
+        }
+        showAvatar()
+        if needsPhoto, let address {
+            avatarTask = Task { [weak self] in
+                let image = await AccountAvatarView.image(from: address)
+                guard !Task.isCancelled, let self else { return }
+                self.avatarImage = image
+                self.avatarTask = nil
+                self.showAvatar()
+            }
+        }
+    }
+
+    private func showAvatar() {
+        profileAvatar.update(identity: avatarAccount?.identity, image: avatarImage)
+        onAvatarChange?(avatarAccount?.identity, avatarImage)
     }
 
     private func freshCredentials() async throws -> ChatGPTCredentials {
@@ -227,7 +291,10 @@ final class AccountViewController: UIViewController {
         if let statusMessage { stack.addArrangedSubview(bodyLabel(statusMessage)) }
 
         if let credentials = accounts?.credentials, let account = accounts?.current {
-            stack.addArrangedSubview(bodyLabel(account.label))
+            let profile = UIStackView(arrangedSubviews: [profileAvatar, bodyLabel(account.label)])
+            profile.alignment = .center
+            profile.spacing = 12
+            stack.addArrangedSubview(profile)
             let status = credentials.expiresAt <= Date() ? "Сессия истекла." : "Аккаунт подключён."
             stack.addArrangedSubview(bodyLabel(status))
             if auth.allowsPlan(credentials) {
@@ -241,6 +308,9 @@ final class AccountViewController: UIViewController {
                 if credentials.expiresAt <= Date() {
                     addButton("Обновить сессию") { $0.restore() }
                 }
+            }
+            addButton("Лимиты в ChatGPT") { _ in
+                UIApplication.shared.open(URL(string: "https://chatgpt.com/settings/usage")!)
             }
             addButton("Выйти") { $0.signOut() }
         } else if let accounts {
