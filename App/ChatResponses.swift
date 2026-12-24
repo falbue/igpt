@@ -2,18 +2,6 @@ import Foundation
 
 enum ChatReasoningEffort: String, Codable, CaseIterable {
     case none, minimal, low, medium, high, xhigh, max
-
-    func title(fastest: Self?) -> String {
-        switch self {
-        case .none: return "Instant"
-        case .minimal: return fastest == self ? "Instant" : "Minimal"
-        case .low: return fastest == self ? "Instant" : "Low"
-        case .medium: return "Medium"
-        case .high: return "High"
-        case .xhigh: return "Extra High"
-        case .max: return "Max"
-        }
-    }
 }
 
 struct ChatModel: Decodable {

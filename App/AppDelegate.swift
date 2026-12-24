@@ -73,7 +73,7 @@ final class AccountViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Аккаунт"
+        title = "Настройки"
         NotificationCenter.default.addObserver(self, selector: #selector(restoreOnForeground(_:)),
                                                name: UIApplication.willEnterForegroundNotification, object: nil)
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self,
@@ -82,7 +82,7 @@ final class AccountViewController: UIViewController {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
         stack.axis = .vertical
-        stack.spacing = 12
+        stack.spacing = 20
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
 
@@ -188,7 +188,7 @@ final class AccountViewController: UIViewController {
     }
 
     private func render() {
-        view.backgroundColor = appBackground
+        view.backgroundColor = oledEnabled ? appBackground : .systemGroupedBackground
         navigationItem.rightBarButtonItem?.isEnabled = !busy
         for item in stack.arrangedSubviews { item.removeFromSuperview() }
 
@@ -199,37 +199,38 @@ final class AccountViewController: UIViewController {
             return
         }
 
-        if let statusMessage { stack.addArrangedSubview(bodyLabel(statusMessage)) }
+        let account = addSection("Аккаунт ChatGPT")
+        if let statusMessage { account.addArrangedSubview(settingsDetail(statusMessage)) }
 
-        if let credentials = accounts?.credentials, let account = accounts?.current {
-            stack.addArrangedSubview(bodyLabel(account.label))
+        if let credentials = accounts?.credentials, let currentAccount = accounts?.current {
+            account.addArrangedSubview(bodyLabel(currentAccount.label))
             let status = credentials.expiresAt <= Date() ? "Сессия истекла." : "Аккаунт подключён."
-            stack.addArrangedSubview(bodyLabel(status))
+            account.addArrangedSubview(settingsDetail(status))
             if auth.allowsPlan(credentials) {
                 if isPlanConfirmed(for: credentials) {
-                    stack.addArrangedSubview(bodyLabel("Доступ к подписке подтверждён."))
+                    account.addArrangedSubview(settingsDetail("Доступ к подписке подтверждён."))
                 } else {
-                    addButton("Повторить проверку подписки") { $0.restore() }
+                    addButton("Повторить проверку подписки", in: account) { $0.restore() }
                 }
             } else {
-                stack.addArrangedSubview(bodyLabel("Подписка для запросов недоступна."))
+                account.addArrangedSubview(settingsDetail("Подписка для запросов недоступна."))
                 if credentials.expiresAt <= Date() {
-                    addButton("Обновить сессию") { $0.restore() }
+                    addButton("Обновить сессию", in: account) { $0.restore() }
                 }
             }
-            addButton("Лимиты в ChatGPT") { _ in
+            addButton("Лимиты в ChatGPT", in: account) { _ in
                 UIApplication.shared.open(URL(string: "https://chatgpt.com/settings/usage")!)
             }
-            addButton("Выйти") { $0.signOut() }
+            addButton("Выйти", in: account, destructive: true) { $0.signOut() }
         } else if let accounts {
-            stack.addArrangedSubview(bodyLabel("Войдите через ChatGPT, чтобы подключить аккаунт."))
-            for account in accounts.registered {
-                addButton(account.label) { $0.signIn(as: account) }
+            account.addArrangedSubview(settingsDetail("Войдите через ChatGPT, чтобы подключить аккаунт."))
+            for registered in accounts.registered {
+                addButton(registered.label, in: account) { $0.signIn(as: registered) }
             }
             addButton(accounts.registered.isEmpty ? "Войти через ChatGPT" : "Добавить аккаунт",
-                      prominent: true) { $0.signIn(as: nil) }
+                      in: account, prominent: true) { $0.signIn(as: nil) }
         } else if statusMessage != nil {
-            addButton("Повторить") { $0.restore() }
+            addButton("Повторить", in: account) { $0.restore() }
         }
         let oledSwitch = UISwitch()
         oledSwitch.isOn = oledEnabled
@@ -239,18 +240,50 @@ final class AccountViewController: UIViewController {
         appearance.alignment = .center
         appearance.spacing = 12
         oledSwitch.setContentHuggingPriority(.required, for: .horizontal)
-        stack.addArrangedSubview(appearance)
+        addSection("Оформление").addArrangedSubview(appearance)
+        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+           let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+            addSection("О приложении").addArrangedSubview(settingsDetail("igpt \(version) · сборка \(build)"))
+        }
     }
 
-    private func addButton(_ title: String, prominent: Bool = false,
+    private func addSection(_ title: String) -> UIStackView {
+        let header = settingsDetail(title)
+        header.accessibilityTraits.insert(.header)
+        let group = UIStackView()
+        group.axis = .vertical
+        group.spacing = 8
+        group.isLayoutMarginsRelativeArrangement = true
+        group.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
+        group.backgroundColor = .secondarySystemGroupedBackground
+        group.layer.cornerRadius = 14
+        group.layer.cornerCurve = .continuous
+
+        let section = UIStackView(arrangedSubviews: [header, group])
+        section.axis = .vertical
+        section.spacing = 6
+        stack.addArrangedSubview(section)
+        return group
+    }
+
+    private func settingsDetail(_ text: String) -> UILabel {
+        let label = bodyLabel(text)
+        label.font = .preferredFont(forTextStyle: .footnote)
+        label.textColor = .secondaryLabel
+        return label
+    }
+
+    private func addButton(_ title: String, in section: UIStackView, prominent: Bool = false,
+                           destructive: Bool = false,
                            action: @escaping (AccountViewController) -> Void) {
         var config: UIButton.Configuration = prominent ? .filled() : .tinted()
+        if destructive { config.baseForegroundColor = .systemRed }
         config.title = title
         config.titleLineBreakMode = .byWordWrapping
         let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             if let self { action(self) }
         })
-        stack.addArrangedSubview(button)
+        section.addArrangedSubview(button)
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
     }
 

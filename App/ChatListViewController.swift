@@ -20,11 +20,11 @@ final class ChatListViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Чаты"
-        let accountButton = UIBarButtonItem(image: UIImage(systemName: "person.crop.circle"), style: .plain,
+        let settingsButton = UIBarButtonItem(image: UIImage(systemName: "gearshape"), style: .plain,
                                             target: self, action: #selector(openAccount))
-        accountButton.accessibilityLabel = "Аккаунт"
+        settingsButton.accessibilityLabel = "Настройки"
         newChatButton.accessibilityLabel = "Новый чат"
-        navigationItem.rightBarButtonItems = [newChatButton, accountButton]
+        navigationItem.rightBarButtonItems = [settingsButton, newChatButton]
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "chat")
     }
 

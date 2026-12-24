@@ -3,6 +3,8 @@ import UIKit
 
 @MainActor
 enum ChatMarkdown {
+    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
     static func render(_ source: String, in stack: UIStackView) {
         appendBlocks(Document(parsing: source), to: stack)
         if stack.arrangedSubviews.isEmpty { stack.addArrangedSubview(plain(source)) }
@@ -17,6 +19,11 @@ enum ChatMarkdown {
     private static func textView(_ text: NSAttributedString) -> UITextView {
         let view = UITextView()
         view.isEditable = false
+        view.isSelectable = true
+        view.linkTextAttributes = [
+            .foregroundColor: UIColor.link,
+            .underlineStyle: NSUnderlineStyle.single.rawValue
+        ]
         view.isScrollEnabled = false
         view.backgroundColor = .clear
         view.textContainerInset = .zero
@@ -187,7 +194,15 @@ enum ChatMarkdown {
                     attributes[.font] = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(traits))
                         .map { UIFont(descriptor: $0, size: font.pointSize) } ?? font
                 }
-                output.append(NSAttributedString(string: literal, attributes: attributes))
+                let text = NSMutableAttributedString(string: literal, attributes: attributes)
+                if item is Markdown.Text, attributes[.link] == nil, !literal.isEmpty {
+                    let range = NSRange(location: 0, length: text.length)
+                    linkDetector?.enumerateMatches(in: literal, range: range) { match, _, _ in
+                        guard let match, let url = safeURL(match.url?.absoluteString) else { return }
+                        text.addAttribute(.link, value: url, range: match.range)
+                    }
+                }
+                output.append(text)
             } else {
                 for child in item.children { append(child, traits: traits, attributes: attributes) }
             }
@@ -200,51 +215,53 @@ enum ChatMarkdown {
     private static func safeURL(_ source: String?) -> URL? {
         guard let source, let url = URL(string: source),
               let scheme = url.scheme?.lowercased(), ["https", "http", "mailto"].contains(scheme) else { return nil }
+        if scheme != "mailto", url.host?.isEmpty != false { return nil }
         return url
     }
 }
 
 final class ChatMessageCell: UITableViewCell {
     private let card = ChatMarkdown.stack()
-    private let body = ChatMarkdown.stack()
-    private let author = UILabel()
+    private lazy var responseEdges = [
+        card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
+        card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12)
+    ]
+    private lazy var userWidth = card.widthAnchor.constraint(equalToConstant: 0)
+    private lazy var userEdges = [
+        card.rightAnchor.constraint(equalTo: contentView.rightAnchor, constant: -12),
+        card.leftAnchor.constraint(greaterThanOrEqualTo: contentView.leftAnchor, constant: 12),
+        card.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.82),
+        userWidth
+    ]
     private var message: ChatMessage?
-    private var isDraft = false
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
         backgroundColor = .clear
-        author.font = .preferredFont(forTextStyle: .caption1)
-        author.adjustsFontForContentSizeCategory = true
-        author.textColor = .secondaryLabel
-        card.spacing = 5
         card.isLayoutMarginsRelativeArrangement = true
-        card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12)
-        card.layer.cornerRadius = 14
+        card.layer.cornerRadius = 16
         card.layer.cornerCurve = .continuous
-        card.addArrangedSubview(author)
-        card.addArrangedSubview(body)
         card.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(card)
+        userWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
-            card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 3),
-            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -3)
+            card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
+            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4)
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { return nil }
 
-    func configure(_ message: ChatMessage, isDraft: Bool) {
+    func configure(_ message: ChatMessage) {
         if let current = self.message, current.role == message.role, current.text == message.text,
-           current.interrupted == message.interrupted, self.isDraft == isDraft { return }
+           current.interrupted == message.interrupted { return }
+        if self.message?.role != message.role {
+            NSLayoutConstraint.deactivate(responseEdges + userEdges)
+            NSLayoutConstraint.activate(message.role == .user ? userEdges : responseEdges)
+        }
         self.message = message
-        self.isDraft = isDraft
-        author.text = message.role == .user ? "Вы" : (message.interrupted ? "ChatGPT · прервано" : "ChatGPT")
-        card.backgroundColor = message.role == .user ? .secondarySystemGroupedBackground : .clear
         renderBody(message)
     }
 
@@ -256,11 +273,26 @@ final class ChatMessageCell: UITableViewCell {
     }
 
     private func renderBody(_ message: ChatMessage) {
-        for view in body.arrangedSubviews { view.removeFromSuperview() }
-        if message.role == .assistant && !isDraft {
-            ChatMarkdown.render(message.text, in: body)
-        } else {
-            body.addArrangedSubview(ChatMarkdown.plain(message.text))
+        for view in card.arrangedSubviews { view.removeFromSuperview() }
+        switch message.role {
+        case .assistant:
+            card.backgroundColor = .clear
+            card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0)
+            ChatMarkdown.render(message.text, in: card)
+            if message.interrupted {
+                let status = bodyLabel("Ответ прерван")
+                status.font = .preferredFont(forTextStyle: .footnote)
+                status.textColor = .secondaryLabel
+                card.addArrangedSubview(status)
+            }
+        case .user:
+            card.backgroundColor = .secondarySystemGroupedBackground
+            card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12)
+            let font = UIFont.preferredFont(forTextStyle: .body)
+            let width = message.text.components(separatedBy: .newlines)
+                .map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+            userWidth.constant = ceil(width) + 25
+            card.addArrangedSubview(ChatMarkdown.plain(message.text))
         }
     }
 }

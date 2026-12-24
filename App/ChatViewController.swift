@@ -12,13 +12,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     private let retry = UIButton(type: .system)
     private let reloadModels = UIButton(type: .system)
     private let limits = UIButton(type: .system)
-    private let modeButton = UIButton(type: .system)
-    private lazy var modeRow = UIStackView(arrangedSubviews: [modeButton, UIView()])
     private var activeModel: ChatModel?
     private var catalogTask: Task<Void, Never>?
     private var generation: (id: UUID, task: Task<Void, Never>)?
     private var draftReply = ""
     private var lastRender: TimeInterval = 0
+    private var pendingRender: Task<Void, Never>?
     private var didScrollInitially = false
 
     init(chat: ChatRecord, history: ChatHistory, auth: ChatGPTAuth) {
@@ -60,19 +59,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         configure(retry, "Повторить запрос", action: #selector(retryResponse))
         configure(reloadModels, "Повторить подключение", action: #selector(loadModels))
         configure(limits, "Лимиты в ChatGPT", action: #selector(openLimits))
-        let modeHeight = modeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
-        modeHeight.priority = .defaultHigh
-        modeHeight.isActive = true
-        modeButton.showsMenuAsPrimaryAction = true
-        modeButton.accessibilityLabel = "Уровень рассуждения"
-        modeRow.isHidden = true
         status.font = .preferredFont(forTextStyle: .footnote)
         status.textColor = .secondaryLabel
 
         let row = UIStackView(arrangedSubviews: [composer, submit])
         row.alignment = .bottom
         row.spacing = 8
-        let panel = UIStackView(arrangedSubviews: [status, limits, reloadModels, retry, modeRow, row])
+        let panel = UIStackView(arrangedSubviews: [status, limits, reloadModels, retry, row])
         panel.axis = .vertical
         panel.spacing = 4
         panel.translatesAutoresizingMaskIntoConstraints = false
@@ -143,7 +136,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
             defer {
                 catalogTask = nil
                 updateControls()
-                updateReasoningPicker()
             }
             do {
                 let credentials = try await auth.freshCredentials(for: history.clientID)
@@ -156,9 +148,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
                     ?? catalog.first
                 activeModel = model
                 chat.model = model?.slug
-                if chat.reasoningEffort.map({ model?.efforts.contains($0) == true }) != true {
-                    chat.reasoningEffort = model?.efforts.first
-                }
                 setStatus(model == nil ? "Подписка не вернула доступных моделей." : nil)
             } catch {
                 show(error)
@@ -190,35 +179,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         placeholder.isHidden = !(composer.text ?? "").isEmpty
     }
 
-    private func updateReasoningPicker() {
-        guard let activeModel else {
-            modeRow.isHidden = true
-            return
-        }
-        let fastest = activeModel.efforts.first
-        let options = activeModel.efforts.map { effort in
-            UIAction(title: effort.title(fastest: fastest), state: effort == chat.reasoningEffort ? .on : .off) {
-                [weak self] _ in
-                guard let self, generation == nil else { return }
-                var updated = chat
-                updated.reasoningEffort = effort
-                if save(updated) { updateReasoningPicker() }
-            }
-        }
-        let title = chat.reasoningEffort?.title(fastest: fastest) ?? "По умолчанию"
-        var config = UIButton.Configuration.tinted()
-        config.title = title
-        config.cornerStyle = .capsule
-        config.image = options.count > 1 ? UIImage(systemName: "chevron.down") : nil
-        config.imagePlacement = .trailing
-        config.imagePadding = 6
-        modeButton.configuration = config
-        modeButton.menu = UIMenu(title: "Уровень рассуждения", children: options)
-        modeButton.accessibilityValue = title
-        modeButton.isEnabled = generation == nil && options.count > 1
-        modeRow.isHidden = false
-    }
-
     @objc private func sendOrStop() {
         if generation != nil {
             stopResponse()
@@ -231,21 +191,21 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         guard save(updated) else { return }
         composer.text = ""
         composer.resignFirstResponder()
-        startResponse(model: model.slug)
+        startResponse(model: model)
     }
 
     @objc private func retryResponse() {
         guard generation == nil, let model = activeModel else { return }
-        startResponse(model: model.slug)
+        startResponse(model: model)
     }
 
     @objc private func openLimits() {
         UIApplication.shared.open(URL(string: "https://chatgpt.com/settings/usage")!)
     }
 
-    private func startResponse(model: String) {
+    private func startResponse(model: ChatModel) {
         let messages = chat.messages
-        let effort = chat.reasoningEffort
+        let effort = model.efforts.first
         setStatus("Ожидание ответа…")
         draftReply = ""
         lastRender = 0
@@ -253,7 +213,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         let task = Task { [weak self] in
             guard let self else { return }
             do {
-                let text = try await auth.stream(model: model, effort: effort, messages: messages, clientID: history.clientID) {
+                let text = try await auth.stream(model: model.slug, effort: effort, messages: messages, clientID: history.clientID) {
                     [weak self] delta in
                     if self?.generation?.id == id { self?.receive(delta) }
                 }
@@ -269,7 +229,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         }
         generation = (id, task)
         updateControls()
-        updateReasoningPicker()
         updateMessages(follow: true)
     }
 
@@ -281,6 +240,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     }
 
     private func finishResponse(completed: Bool) {
+        pendingRender?.cancel()
+        pendingRender = nil
+        lastRender = 0
         let follow = nearBottom
         if !draftReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             var updated = chat
@@ -290,16 +252,32 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         draftReply = ""
         generation = nil
         updateControls()
-        updateReasoningPicker()
         updateMessages(follow: follow)
     }
 
     private func receive(_ delta: String) {
         draftReply.append(delta)
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastRender >= 0.08 else { return }
+        guard pendingRender == nil else { return }
+        let delay = 0.08 - (ProcessInfo.processInfo.systemUptime - lastRender)
+        if delay <= 0 {
+            renderDraft()
+        } else {
+            pendingRender = Task { [weak self] in
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                } catch {
+                    return
+                }
+                guard let self else { return }
+                self.pendingRender = nil
+                self.renderDraft()
+            }
+        }
+    }
+
+    private func renderDraft() {
         let follow = nearBottom
-        lastRender = now
+        lastRender = ProcessInfo.processInfo.systemUptime
         if status.text != nil { setStatus(nil) }
         updateMessages(follow: follow)
     }
@@ -350,7 +328,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         let cell = tableView.dequeueReusableCell(withIdentifier: "message", for: indexPath) as! ChatMessageCell
         let isDraft = indexPath.row == chat.messages.count
         let message = isDraft ? ChatMessage(role: .assistant, text: draftReply) : chat.messages[indexPath.row]
-        cell.configure(message, isDraft: isDraft)
+        cell.configure(message)
         return cell
     }
 }

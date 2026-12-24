@@ -19,7 +19,6 @@ struct ChatRecord: Codable {
 
     var summary = Summary(id: UUID(), title: "Новый чат", updatedAt: Date())
     var model: String?
-    var reasoningEffort: ChatReasoningEffort?
     var messages: [ChatMessage] = []
 
     mutating func add(_ message: ChatMessage) {
