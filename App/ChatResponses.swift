@@ -117,9 +117,7 @@ struct ChatResponseRequest: Encodable {
                 case .pdf:
                     parts.append(["type": "input_file", "filename": item.name,
                                   "file_data": "data:application/pdf;base64," + item.data.base64EncodedString()])
-                case .audio:
-                    parts.append(["type": "input_file", "filename": "voice.wav",
-                                  "file_data": "data:audio/wav;base64," + item.data.base64EncodedString()])
+                case .audio: break
                 case .text:
                     let contents = String(decoding: item.data, as: UTF8.self)
                     parts.append(["type": "input_text", "text": "Вложение: \(item.name)\n\(contents)"])
@@ -138,8 +136,11 @@ struct ChatResponseRequest: Encodable {
     init(model: String, effort: ChatReasoningEffort?, messages: [ChatMessage]) {
         self.model = model
         reasoning = effort.map { Reasoning(effort: $0) }
-        input = messages.filter { !$0.interrupted }.map {
-            Message(role: $0.role, text: $0.text, attachments: $0.role == .user ? $0.attachments ?? [] : [])
+        input = messages.compactMap { message in
+            guard !message.interrupted else { return nil }
+            let attachments = message.role == .user ? message.supportedAttachments : []
+            guard !message.text.isEmpty || !attachments.isEmpty else { return nil }
+            return Message(role: message.role, text: message.text, attachments: attachments)
         }
     }
 }

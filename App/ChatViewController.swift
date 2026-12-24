@@ -18,13 +18,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     private let modelButton = UIBarButtonItem(image: UIImage(systemName: "slider.horizontal.3"), style: .plain,
                                              target: nil, action: nil)
     private let attachmentButton = UIButton(type: .system)
-    private let microphone = UIButton(type: .system)
     private let attachmentList = UIStackView()
-    private let voiceRecorder = ChatVoiceRecorder()
     private var attachmentImport = false
-    private var recordingTask: Task<Void, Never>?
     private var outgoingAttachmentDraft: ChatRecord?
-    private var isRecordingVoice = false
     private var attachments: [ChatAttachment] = []
     private var models: [ChatModel] = []
     private var activeModel: ChatModel?
@@ -87,12 +83,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
             UIAction(title: "Фото", image: UIImage(systemName: "photo")) { [weak self] _ in self?.pickPhoto() },
             UIAction(title: "Файл", image: UIImage(systemName: "doc")) { [weak self] _ in self?.pickFile() }
         ])
-        microphone.addTarget(self, action: #selector(toggleVoiceRecording), for: .touchUpInside)
         attachmentList.axis = .vertical
         attachmentList.spacing = 2
         attachmentList.isHidden = true
 
-        let row = UIStackView(arrangedSubviews: [attachmentButton, composer, microphone, submit])
+        let row = UIStackView(arrangedSubviews: [attachmentButton, composer, submit])
         row.alignment = .bottom
         row.spacing = 8
         let panel = UIStackView(arrangedSubviews: [status, limits, reloadModels, retry, attachmentList, row])
@@ -114,9 +109,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
             composer.heightAnchor.constraint(equalToConstant: 70),
             submit.widthAnchor.constraint(equalToConstant: 44),
             attachmentButton.widthAnchor.constraint(equalToConstant: 44),
-            microphone.widthAnchor.constraint(equalToConstant: 44),
             attachmentButton.heightAnchor.constraint(equalToConstant: 44),
-            microphone.heightAnchor.constraint(equalToConstant: 44),
             submit.heightAnchor.constraint(equalToConstant: 44),
             placeholder.leadingAnchor.constraint(equalTo: composer.leadingAnchor, constant: 13),
             placeholder.trailingAnchor.constraint(equalTo: composer.trailingAnchor, constant: -13),
@@ -138,8 +131,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        cancelVoiceRecording()
-        ChatVoicePlaybackButton.stopCurrent()
         stopResponse()
     }
 
@@ -152,8 +143,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     }
 
     @objc private func stopOnBackground(_ notification: Notification) {
-        cancelVoiceRecording()
-        ChatVoicePlaybackButton.stopCurrent()
         stopResponse()
     }
 
@@ -215,16 +204,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
                             withConfiguration: UIImage.SymbolConfiguration(textStyle: .title2))
         submit.setImage(image, for: .normal)
         submit.accessibilityLabel = generating ? "Остановить ответ" : "Отправить"
-        submit.isEnabled = generating || (available && !attachmentImport && !isRecordingVoice && (!typedMessage.isEmpty || !attachments.isEmpty))
-        attachmentButton.isEnabled = !generating && !attachmentImport && !isRecordingVoice && attachments.count < ChatAttachment.maxPerMessage
-        table.isUserInteractionEnabled = !isRecordingVoice
-        microphone.isEnabled = !generating
-        microphone.setImage(UIImage(systemName: isRecordingVoice ? "stop.circle.fill" : "mic"), for: .normal)
-        microphone.tintColor = isRecordingVoice ? .systemRed : view.tintColor
-        microphone.accessibilityLabel = isRecordingVoice ? "Остановить запись" : "Записать голосовое сообщение"
+        submit.isEnabled = generating || (available && !attachmentImport && (!typedMessage.isEmpty || !attachments.isEmpty))
+        attachmentButton.isEnabled = !generating && !attachmentImport && attachments.count < ChatAttachment.maxPerMessage
         modelButton.isEnabled = !generating && !models.isEmpty
-        retry.isHidden = generating || !available ||
-            !(chat.messages.last?.role == .user || chat.messages.last?.interrupted == true)
+        retry.isHidden = generating || !available || !canRetry
         reloadModels.isHidden = available || catalogTask != nil
         placeholder.isHidden = !(composer.text ?? "").isEmpty
     }
@@ -245,47 +228,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         })
     }
 
-    @objc private func toggleVoiceRecording() {
-        guard generation == nil, !attachmentImport else { return }
-        if isRecordingVoice {
-            if recordingTask != nil { cancelVoiceRecording() } else { voiceRecorder.stop() }
-            return
-        }
-        guard attachments.count < ChatAttachment.maxPerMessage,
-              !attachments.contains(where: { $0.kind == .audio }) else { return }
-        ChatVoicePlaybackButton.stopCurrent()
-        isRecordingVoice = true
-        composer.resignFirstResponder()
-        updateControls()
-        recordingTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.voiceRecorder.start { [weak self] result in
-                    guard let self, self.isRecordingVoice else { return }
-                    self.isRecordingVoice = false
-                    self.completeImport(result)
-                }
-                self.recordingTask = nil
-            } catch {
-                if Task.isCancelled { return }
-                self.cancelVoiceRecording()
-                self.show(error)
-            }
-        }
-    }
-
-    private func cancelVoiceRecording() {
-        if isRecordingVoice {
-            recordingTask?.cancel()
-            recordingTask = nil
-            voiceRecorder.cancel()
-            isRecordingVoice = false
-            updateControls()
-        }
-    }
-
     private func pickPhoto() {
-        cancelVoiceRecording()
         var config = PHPickerConfiguration()
         config.filter = .images
         config.selectionLimit = 1
@@ -296,7 +239,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     }
 
     private func pickFile() {
-        cancelVoiceRecording()
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf, .text, .json, .image], asCopy: false)
         picker.delegate = self
         present(picker, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -335,7 +277,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         defer { updateControls() }
         switch result {
         case let .success(attachment):
-            let existing = chat.messages.flatMap { $0.attachments ?? [] } + attachments
+            let existing = chat.messages.flatMap(\.supportedAttachments) + attachments
             let total = existing.reduce(attachment.data.count) { $0 + $1.data.count }
             guard attachments.count < ChatAttachment.maxPerMessage, total <= ChatAttachment.maxConversationBytes else {
                 setStatus("Достигнут лимит вложений. Удалите вложение из черновика или создайте новый чат.")
@@ -367,8 +309,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
             remove.accessibilityLabel = "Удалить \(attachment.name)"
             remove.widthAnchor.constraint(equalToConstant: 44).isActive = true
             remove.heightAnchor.constraint(equalToConstant: 44).isActive = true
-            let preview = attachment.kind == .audio ? ChatVoicePlaybackButton(recording: attachment.data) as UIView : label
-            let row = UIStackView(arrangedSubviews: [preview, remove])
+            let row = UIStackView(arrangedSubviews: [label, remove])
             row.alignment = .center
             attachmentList.addArrangedSubview(row)
         }
@@ -381,7 +322,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         }
         let text = typedMessage
         guard (!text.isEmpty || !attachments.isEmpty), !attachmentImport, let model = activeModel else { return }
-        cancelVoiceRecording()
         let previous = chat
         var updated = chat
         updated.add(ChatMessage(role: .user, text: text, attachments: attachments.isEmpty ? nil : attachments))
@@ -394,8 +334,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         startResponse(model: model)
     }
 
+    private var canRetry: Bool {
+        guard let last = chat.messages.last else { return false }
+        if last.role == .assistant { return last.interrupted }
+        return !last.text.isEmpty || !last.supportedAttachments.isEmpty
+    }
+
     @objc private func retryResponse() {
-        guard generation == nil, let model = activeModel else { return }
+        guard canRetry, generation == nil, let model = activeModel else { return }
         startResponse(model: model)
     }
 

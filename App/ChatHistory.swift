@@ -22,6 +22,9 @@ struct ChatMessage: Codable {
     let text: String
     var interrupted = false
     var attachments: [ChatAttachment]? = nil
+
+    // Keep reading history created in 0.3.0 without sending its old recordings.
+    var supportedAttachments: [ChatAttachment] { (attachments ?? []).filter { $0.kind != .audio } }
 }
 
 struct ChatRecord: Codable {

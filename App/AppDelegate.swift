@@ -242,11 +242,8 @@ final class AccountViewController: UIViewController {
                   options: themes.map { ($0.rawValue, $0 == ChatPreferences.theme) }, in: appearance) { index in
             ChatPreferences.theme = themes[index]
         }
-        let accents = ChatPreferences.Accent.allCases
-        addChoice("Акцент", selection: ChatPreferences.accent.rawValue,
-                  options: accents.map { ($0.rawValue, $0 == ChatPreferences.accent) }, in: appearance) { index in
-            ChatPreferences.accent = accents[index]
-        }
+        appearance.addArrangedSubview(settingsDetail("Акцент"))
+        addAccentPalette(to: appearance)
         let textSizes = ChatPreferences.TextSize.allCases
         addChoice("Текст чата", selection: ChatPreferences.textSize.rawValue,
                   options: textSizes.map { ($0.rawValue, $0 == ChatPreferences.textSize) }, in: appearance) { index in
@@ -266,6 +263,54 @@ final class AccountViewController: UIViewController {
         if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
             addSection("О приложении").addArrangedSubview(settingsDetail("igpt \(version) · сборка \(build)"))
+        }
+    }
+
+    private func addAccentPalette(to section: UIStackView) {
+        let accents = ChatPreferences.Accent.allCases
+        for start in stride(from: 0, to: accents.count, by: 5) {
+            let row = UIStackView()
+            row.distribution = .fillEqually
+            for accent in accents[start..<min(start + 5, accents.count)] {
+                let selected = accent == ChatPreferences.accent
+                let button = UIButton(type: .custom, primaryAction: UIAction { [weak self] _ in
+                    guard let self else { return }
+                    ChatPreferences.accent = accent
+                    ChatPreferences.apply(to: self.view.window)
+                    self.render()
+                    UIAccessibility.post(notification: .announcement, argument: "Выбран цвет: \(accent.rawValue)")
+                })
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+                button.accessibilityLabel = accent.rawValue
+                if selected { button.accessibilityTraits.insert(.selected) }
+
+                let ring = UIView()
+                ring.isUserInteractionEnabled = false
+                ring.translatesAutoresizingMaskIntoConstraints = false
+                ring.layer.cornerRadius = 16
+                ring.layer.borderWidth = selected ? 2 : 0
+                ring.layer.borderColor = UIColor.label.resolvedColor(with: traitCollection).cgColor
+                button.addSubview(ring)
+
+                let swatch = UIView()
+                swatch.isUserInteractionEnabled = false
+                swatch.translatesAutoresizingMaskIntoConstraints = false
+                swatch.backgroundColor = accent.color
+                swatch.layer.cornerRadius = 12
+                ring.addSubview(swatch)
+                NSLayoutConstraint.activate([
+                    ring.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+                    ring.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+                    ring.widthAnchor.constraint(equalToConstant: 32),
+                    ring.heightAnchor.constraint(equalToConstant: 32),
+                    swatch.centerXAnchor.constraint(equalTo: ring.centerXAnchor),
+                    swatch.centerYAnchor.constraint(equalTo: ring.centerYAnchor),
+                    swatch.widthAnchor.constraint(equalToConstant: 24),
+                    swatch.heightAnchor.constraint(equalToConstant: 24)
+                ])
+                row.addArrangedSubview(button)
+            }
+            section.addArrangedSubview(row)
         }
     }
 

@@ -373,7 +373,7 @@ final class ChatMessageCell: UITableViewCell {
             card.backgroundColor = .secondarySystemGroupedBackground
             card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12)
             let font = ChatPreferences.bodyFont()
-            let files = message.attachments ?? []
+            let files = message.supportedAttachments
             let names = files.map {
                 switch $0.kind {
                 case .audio: return $0.name
@@ -381,16 +381,13 @@ final class ChatMessageCell: UITableViewCell {
                 case .pdf, .text: return "Файл: " + $0.name
                 }
             }
-            let lines = message.text.components(separatedBy: .newlines) + names
+            let text = message.text.isEmpty && files.isEmpty ? "Вложение недоступно" : message.text
+            let lines = text.components(separatedBy: .newlines) + names
             let width = lines.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-            userWidth.constant = max(ceil(width) + 25, files.contains { $0.kind == .audio } ? 165 : 0)
-            if !message.text.isEmpty { card.addArrangedSubview(ChatMarkdown.plain(message.text)) }
-            for (file, name) in zip(files, names) {
-                if file.kind == .audio {
-                    card.addArrangedSubview(ChatVoicePlaybackButton(recording: file.data))
-                } else {
-                    card.addArrangedSubview(ChatMarkdown.plain(name, style: .footnote))
-                }
+            userWidth.constant = ceil(width) + 25
+            if !text.isEmpty { card.addArrangedSubview(ChatMarkdown.plain(text)) }
+            for name in names {
+                card.addArrangedSubview(ChatMarkdown.plain(name, style: .footnote))
             }
         }
     }
