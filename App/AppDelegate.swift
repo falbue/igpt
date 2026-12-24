@@ -78,6 +78,7 @@ final class AccountViewController: UIViewController {
     private var accounts: ChatGPTAccounts?
     private var busy = false
     private var statusMessage: String?
+    private var confirmedPlan: (clientID: String, expiresAt: Date)?
     private let stack = UIStackView()
 
     override func viewDidLoad() {
@@ -118,8 +119,12 @@ final class AccountViewController: UIViewController {
         perform { [self] in
             accounts = nil
             accounts = try ChatGPTAccounts.load()
-            guard accounts?.credentials != nil else { return }
-            _ = try await freshCredentials()
+            guard accounts?.credentials != nil else {
+                confirmedPlan = nil
+                return
+            }
+            let credentials = try await freshCredentials()
+            try await verifyPlan(for: credentials)
         }
     }
 
@@ -143,8 +148,21 @@ final class AccountViewController: UIViewController {
         } catch AuthIssue.invalidGrant {
             updated.credentials = nil
             try save(updated)
+            confirmedPlan = nil
             throw AuthIssue.invalidGrant
         }
+    }
+
+    private func isPlanConfirmed(for credentials: ChatGPTCredentials) -> Bool {
+        confirmedPlan?.clientID == credentials.clientID &&
+            confirmedPlan?.expiresAt == credentials.expiresAt &&
+            credentials.expiresAt > Date()
+    }
+
+    private func verifyPlan(for credentials: ChatGPTCredentials) async throws {
+        guard auth.allowsPlan(credentials), !isPlanConfirmed(for: credentials) else { return }
+        try await auth.checkPlan(credentials)
+        confirmedPlan = (credentials.clientID, credentials.expiresAt)
     }
 
     private func signIn(as account: ChatGPTAccount?) {
@@ -159,6 +177,8 @@ final class AccountViewController: UIViewController {
             updated.credentials = credentials
             try save(updated)
             auth.registrationSaved(for: registered)
+            confirmedPlan = nil
+            try await verifyPlan(for: credentials)
         }
     }
 
@@ -168,6 +188,7 @@ final class AccountViewController: UIViewController {
             let revoked = await auth.revoke(credentials)
             updated.credentials = nil
             try save(updated)
+            confirmedPlan = nil
             statusMessage = revoked ? "Вы вышли из аккаунта." :
                 "Вы вышли на этом устройстве. Отзыв сессии не подтверждён. Доступ можно отключить в настройках ChatGPT."
         }
@@ -210,12 +231,10 @@ final class AccountViewController: UIViewController {
             let status = credentials.expiresAt <= Date() ? "Сессия истекла." : "Аккаунт подключён."
             stack.addArrangedSubview(bodyLabel(status))
             if auth.allowsPlan(credentials) {
-                addButton("Проверить доступ к подписке") { owner in
-                    owner.perform {
-                        let credentials = try await owner.freshCredentials()
-                        try await owner.auth.checkPlan(credentials)
-                        owner.statusMessage = "OpenAI подтвердил доступ к каталогу моделей."
-                    }
+                if isPlanConfirmed(for: credentials) {
+                    stack.addArrangedSubview(bodyLabel("Доступ к подписке подтверждён."))
+                } else {
+                    addButton("Повторить проверку подписки") { $0.restore() }
                 }
             } else {
                 stack.addArrangedSubview(bodyLabel("Подписка для запросов недоступна."))
