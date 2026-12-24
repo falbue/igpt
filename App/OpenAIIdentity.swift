@@ -4,8 +4,6 @@ import Security
 struct OpenAIIdentity: Codable {
     let subject: String
     let email: String?
-    let name: String?
-    let picture: String?
 
     private struct Header: Decodable {
         let alg: String
@@ -31,8 +29,6 @@ struct OpenAIIdentity: Codable {
         let exp: TimeInterval
         let nonce: String
         let email: String?
-        let name: String?
-        let picture: String?
     }
 
     private struct Audience: Decodable {
@@ -79,7 +75,7 @@ struct OpenAIIdentity: Codable {
               (claims.azp == nil || claims.azp == clientID),
               (claims.aud.values.count == 1 || claims.azp == clientID), !claims.sub.isEmpty,
               claims.exp > Date().timeIntervalSince1970, claims.nonce == nonce else { throw AuthIssue.identity }
-        return Self(subject: claims.sub, email: claims.email, name: claims.name, picture: claims.picture)
+        return Self(subject: claims.sub, email: claims.email)
     }
 
     private static func integer(_ data: Data) -> Data {
