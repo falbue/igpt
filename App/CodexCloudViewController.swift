@@ -10,9 +10,13 @@ final class CodexCloudViewController: UIViewController, URLSessionTaskDelegate {
         let chatgpt_account_is_fedramp: Bool
     }
 
-    private let status = bodyLabel("Подключите персональный токен Codex, выданный OpenAI, для загрузки задач.")
+    private let status = bodyLabel("Войдите в Codex, чтобы загрузить облачные задачи.")
     private let connectButton = UIButton(configuration: .filled())
+    private let tokenButton = UIButton(configuration: .plain())
+    private let browserButton = UIButton(configuration: .filled())
+    private let cancelButton = UIButton(configuration: .tinted())
     private let tasks = UIStackView()
+    private var deviceTask: Task<Void, Never>?
     private let checkButton = UIButton(configuration: .tinted())
     private let copyButton = UIButton(configuration: .plain())
     private var diagnostic: String?
@@ -23,8 +27,16 @@ final class CodexCloudViewController: UIViewController, URLSessionTaskDelegate {
         view.backgroundColor = appBackground
         status.textAlignment = .center
 
-        connectButton.setTitle("Подключить Codex", for: .normal)
-        connectButton.addTarget(self, action: #selector(enterToken), for: .touchUpInside)
+        connectButton.setTitle("Войти по коду устройства", for: .normal)
+        connectButton.addTarget(self, action: #selector(requestDeviceCode), for: .touchUpInside)
+        tokenButton.setTitle("Ввести персональный токен", for: .normal)
+        tokenButton.addTarget(self, action: #selector(enterToken), for: .touchUpInside)
+        browserButton.setTitle("Открыть страницу OpenAI", for: .normal)
+        browserButton.addTarget(self, action: #selector(openConfirmationPage), for: .touchUpInside)
+        browserButton.isHidden = true
+        cancelButton.setTitle("Отменить вход", for: .normal)
+        cancelButton.addTarget(self, action: #selector(cancelDeviceSignIn), for: .touchUpInside)
+        cancelButton.isHidden = true
         tasks.axis = .vertical
         tasks.spacing = 12
 
@@ -34,7 +46,7 @@ final class CodexCloudViewController: UIViewController, URLSessionTaskDelegate {
         copyButton.addTarget(self, action: #selector(copyDiagnostic), for: .touchUpInside)
         copyButton.isHidden = true
 
-        let stack = UIStackView(arrangedSubviews: [status, connectButton, checkButton, copyButton, tasks])
+        let stack = UIStackView(arrangedSubviews: [status, connectButton, tokenButton, checkButton, browserButton, cancelButton, copyButton, tasks])
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = 12
@@ -56,12 +68,71 @@ final class CodexCloudViewController: UIViewController, URLSessionTaskDelegate {
             stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40),
             tasks.widthAnchor.constraint(equalTo: stack.widthAnchor),
             connectButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            tokenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            browserButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             checkButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             copyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
         ])
     }
 
     @objc private func checkConnection() { load(token: nil) }
+
+    @objc private func requestDeviceCode() {
+        let clientID: String
+        do {
+            guard let id = try ChatGPTAccounts.load().current?.clientID else {
+                status.text = "Сначала войдите через ChatGPT в настройках igpt."
+                return
+            }
+            clientID = id
+        } catch {
+            display("CODEX_DEVICE_LOCAL_ACCOUNT")
+            return
+        }
+
+        setBusy(true)
+        status.text = "Запрашиваем код устройства…"
+        deviceTask = Task { [weak self] in
+            guard let self else { return }
+            let session = self.makeSession()
+            defer { session.finishTasksAndInvalidate() }
+            let device = CodexDeviceSignIn(session: session, clientID: clientID)
+            do {
+                let code = try await device.requestCode()
+                try Task.checkCancellation()
+                let expires = ProcessInfo.processInfo.systemUptime + 900
+                self.cancelButton.isHidden = false
+                self.browserButton.isHidden = false
+                self.status.text = "Код устройства: \(code.user_code)\nВведите его на странице OpenAI, затем вернитесь в igpt."
+                let tokens = try await device.complete(code, expires: expires)
+                let keys = try await device.fetchJWKS()
+                let account = try OpenAIIdentity.verifyCodexAccount(tokens.id_token, jwks: keys, clientID: clientID)
+                guard !tokens.access_token.isEmpty, tokens.access_token.utf8.allSatisfy({ (33...126).contains($0) }) else {
+                    throw CodexDeviceSignIn.Failure(code: "CODEX_DEVICE_TOKEN_RESPONSE")
+                }
+                let (result, titles) = await self.probeCloud(token: tokens.access_token, accountID: account)
+                try Task.checkCancellation()
+                self.display(result, titles: titles)
+            } catch {
+                if !Task.isCancelled {
+                    let code = (error as? CodexDeviceSignIn.Failure)?.code
+                        ?? ((error as? URLError).map { "CODEX_DEVICE_NETWORK_\($0.errorCode)" } ?? "CODEX_DEVICE_IDENTITY")
+                    self.display(code)
+                }
+            }
+        }
+    }
+
+    @objc private func openConfirmationPage() {
+        UIApplication.shared.open(CodexDeviceSignIn.confirmationURL)
+    }
+
+    @objc private func cancelDeviceSignIn() {
+        deviceTask?.cancel()
+        display("Вход отменён.")
+        copyButton.isHidden = true
+    }
 
     @objc private func enterToken() {
         let alert = UIAlertController(title: "Персональный токен Codex",
@@ -86,31 +157,45 @@ final class CodexCloudViewController: UIViewController, URLSessionTaskDelegate {
         present(alert, animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
-    private func load(token: String?) {
-        checkButton.isEnabled = false
-        connectButton.isEnabled = false
-        for row in tasks.arrangedSubviews { row.removeFromSuperview() }
-        copyButton.isHidden = true
-        status.text = "Подключение к Codex Cloud…"
+    private func setBusy(_ busy: Bool) {
+        checkButton.isEnabled = !busy
+        connectButton.isEnabled = !busy
+        tokenButton.isEnabled = !busy
+        if busy { copyButton.isHidden = true }
+    }
 
+    private func display(_ result: String, titles: [String]? = nil) {
+        deviceTask = nil
+        browserButton.isHidden = true
+        cancelButton.isHidden = true
+        setBusy(false)
+        diagnostic = titles == nil ? result : nil
+        status.text = result
+        copyButton.isHidden = titles != nil
+        for row in tasks.arrangedSubviews { row.removeFromSuperview() }
+        for title in titles ?? [] { tasks.addArrangedSubview(bodyLabel(title)) }
+        UIAccessibility.post(notification: .announcement, argument: result)
+    }
+
+    private func load(token: String?) {
+        setBusy(true)
+        status.text = "Подключение к Codex Cloud…"
         Task {
             let (result, titles) = await probeCloud(token: token)
-            diagnostic = titles == nil ? result : nil
-            status.text = result
-            checkButton.isEnabled = true
-            connectButton.isEnabled = true
-            copyButton.isHidden = titles != nil
-            for title in titles ?? [] { tasks.addArrangedSubview(bodyLabel(title)) }
-            UIAccessibility.post(notification: .announcement, argument: result)
+            display(result, titles: titles)
         }
     }
 
-    private func probeCloud(token: String?) async -> (String, [String]?) {
+    private func makeSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
         config.timeoutIntervalForResource = 15
-        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }
+
+    private func probeCloud(token: String?, accountID: String? = nil) async -> (String, [String]?) {
+        let session = makeSession()
         defer { session.finishTasksAndInvalidate() }
 
         var request = URLRequest(url: Self.endpoint, timeoutInterval: 12)
@@ -121,7 +206,10 @@ final class CodexCloudViewController: UIViewController, URLSessionTaskDelegate {
         request.httpBody = Data([0, 0, 0, 0, 10, 0x10, limit, 0x18, 3, 0x20, 2, 0x28, 0, 0x32, 0])
 
         do {
-            if let token {
+            if let token, let accountID {
+                request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+                request.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-ID")
+            } else if let token {
                 var identityRequest = URLRequest(url: Self.identity, timeoutInterval: 12)
                 identityRequest.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
                 let (data, response) = try await session.data(for: identityRequest)

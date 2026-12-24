@@ -29,7 +29,7 @@ enum ChatMarkdown {
     }
 
     private static func textView(_ text: NSAttributedString) -> UITextView {
-        let view = UITextView()
+        let view = ChatLinkTextView(frame: .zero, textContainer: nil)
         view.isEditable = false
         view.isSelectable = true
         view.delegate = ChatLinkInteraction.shared
@@ -42,6 +42,12 @@ enum ChatMarkdown {
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
         view.attributedText = text
+        text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { link, _, stop in
+            if link != nil {
+                view.installLinkTap()
+                stop.pointee = true
+            }
+        }
         view.setContentCompressionResistancePriority(.required, for: .vertical)
         return view
     }
@@ -232,6 +238,42 @@ enum ChatMarkdown {
               let scheme = url.scheme?.lowercased(), ["https", "http", "mailto"].contains(scheme) else { return nil }
         if scheme != "mailto", url.host?.isEmpty != false { return nil }
         return url
+    }
+}
+
+@MainActor
+private final class ChatLinkTextView: UITextView, UIGestureRecognizerDelegate {
+    func installLinkTap() {
+        let recognizer = UITapGestureRecognizer(target: self, action: #selector(openLink(_:)))
+        recognizer.delegate = self
+        for case let other as UITapGestureRecognizer in gestureRecognizers ?? [] {
+            other.require(toFail: recognizer)
+        }
+        addGestureRecognizer(recognizer)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        link(at: touch.location(in: self)) != nil
+    }
+
+    @objc private func openLink(_ recognizer: UITapGestureRecognizer) {
+        guard let url = link(at: recognizer.location(in: self)) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    private func link(at point: CGPoint) -> URL? {
+        guard let text = attributedText, text.length > 0 else { return nil }
+        let location = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
+        // Reject taps outside rendered glyphs, including blank space at the end of a line.
+        let manager = layoutManager
+        let glyph = manager.glyphIndex(for: location, in: textContainer)
+        guard glyph < manager.numberOfGlyphs,
+              manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+                .contains(location) else { return nil }
+        let index = manager.characterIndexForGlyph(at: glyph)
+        guard index < text.length,
+              let url = text.attribute(.link, at: index, effectiveRange: nil) as? URL else { return nil }
+        return ChatMarkdown.safeURL(url.absoluteString)
     }
 }
 

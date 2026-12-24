@@ -21,14 +21,27 @@ struct OpenAIIdentity: Codable {
         let keys: [Key]
     }
 
+    struct CodexAccount: Decodable {
+        let chatgpt_account_id: String?
+        let chatgpt_account_is_fedramp: Bool?
+    }
+
     private struct Claims: Decodable {
         let iss: String
         let aud: Audience
         let azp: String?
         let sub: String
         let exp: TimeInterval
-        let nonce: String
+        let nonce: String?
         let email: String?
+    }
+
+    private struct CodexClaims: Decodable {
+        let account: CodexAccount?
+
+        enum CodingKeys: String, CodingKey {
+            case account = "https://api.openai.com/auth"
+        }
     }
 
     private struct Audience: Decodable {
@@ -45,6 +58,21 @@ struct OpenAIIdentity: Codable {
     }
 
     static func verify(_ token: String, jwks: Data, clientID: String, nonce: String) throws -> Self {
+        let (claims, _) = try verifiedClaims(token, jwks: jwks, clientID: clientID)
+        guard claims.nonce == nonce else { throw AuthIssue.identity }
+        return Self(subject: claims.sub, email: claims.email)
+    }
+
+    static func verifyCodexAccount(_ token: String, jwks: Data, clientID: String) throws -> String {
+        let (_, payload) = try verifiedClaims(token, jwks: jwks, clientID: clientID)
+        let metadata = try JSONDecoder().decode(CodexClaims.self, from: payload)
+        guard let account = metadata.account, account.chatgpt_account_is_fedramp != true,
+              let id = account.chatgpt_account_id, !id.isEmpty,
+              id.utf8.allSatisfy({ (33...126).contains($0) }) else { throw AuthIssue.identity }
+        return id
+    }
+
+    private static func verifiedClaims(_ token: String, jwks: Data, clientID: String) throws -> (Claims, Data) {
         let parts = token.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3,
               let headerData = Data(base64URL: String(parts[0])),
@@ -74,8 +102,8 @@ struct OpenAIIdentity: Codable {
         guard claims.iss == "https://auth.openai.com", claims.aud.values.contains(clientID),
               (claims.azp == nil || claims.azp == clientID),
               (claims.aud.values.count == 1 || claims.azp == clientID), !claims.sub.isEmpty,
-              claims.exp > Date().timeIntervalSince1970, claims.nonce == nonce else { throw AuthIssue.identity }
-        return Self(subject: claims.sub, email: claims.email)
+              claims.exp > Date().timeIntervalSince1970 else { throw AuthIssue.identity }
+        return (claims, claimsData)
     }
 
     private static func integer(_ data: Data) -> Data {
