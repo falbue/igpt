@@ -5,9 +5,21 @@ import UIKit
 enum ChatMarkdown {
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-    static func render(_ source: String, in stack: UIStackView) {
-        appendBlocks(Document(parsing: source), to: stack)
-        if stack.arrangedSubviews.isEmpty { stack.addArrangedSubview(plain(source)) }
+    static func render(_ source: String, in stack: UIStackView, previous: inout [Markup]) {
+        let blocks = Array(Document(parsing: source).children)
+        if blocks.isEmpty {
+            for view in stack.arrangedSubviews { view.removeFromSuperview() }
+            stack.addArrangedSubview(plain(source))
+        } else {
+            var sharedCount = 0
+            for (old, new) in zip(previous, blocks) {
+                guard old.hasSameStructure(as: new) else { break }
+                sharedCount += 1
+            }
+            for view in stack.arrangedSubviews.dropFirst(sharedCount) { view.removeFromSuperview() }
+            for block in blocks.dropFirst(sharedCount) { appendBlock(block, to: stack) }
+        }
+        previous = blocks
     }
 
     static func plain(_ text: String, style: UIFont.TextStyle = .body) -> UITextView {
@@ -20,6 +32,7 @@ enum ChatMarkdown {
         let view = UITextView()
         view.isEditable = false
         view.isSelectable = true
+        view.delegate = ChatLinkInteraction.shared
         view.linkTextAttributes = [
             .foregroundColor: UIColor.link,
             .underlineStyle: NSUnderlineStyle.single.rawValue
@@ -41,37 +54,39 @@ enum ChatMarkdown {
     }
 
     private static func appendBlocks(_ container: Markup, to target: UIStackView) {
-        for node in container.children {
-            switch node {
-            case let table as Markdown.Table:
-                target.addArrangedSubview(tableView(table))
-            case let heading as Heading:
-                let style: UIFont.TextStyle = heading.level == 1 ? .title2 : heading.level == 2 ? .title3 : .headline
-                let view = textView(inline(heading, font: .preferredFont(forTextStyle: style), traits: .traitBold))
-                view.accessibilityTraits.insert(.header)
-                target.addArrangedSubview(view)
-            case let code as CodeBlock:
-                target.addArrangedSubview(codeView(code.code, language: code.language))
-            case let html as HTMLBlock:
-                target.addArrangedSubview(codeView(html.rawHTML, language: nil))
-            case is Paragraph:
-                target.addArrangedSubview(textView(inline(node)))
-            case is BlockQuote:
-                let quote = stack()
-                appendBlocks(node, to: quote)
-                target.addArrangedSubview(inset(quote, background: .secondarySystemGroupedBackground))
-            case let list as OrderedList:
-                appendList(list, startingAt: list.startIndex, to: target)
-            case is UnorderedList:
-                appendList(node, startingAt: nil, to: target)
-            case is ThematicBreak:
-                let rule = UIView()
-                rule.backgroundColor = .separator
-                rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
-                target.addArrangedSubview(rule)
-            default:
-                target.addArrangedSubview(plain(node.format()))
-            }
+        for node in container.children { appendBlock(node, to: target) }
+    }
+
+    private static func appendBlock(_ node: Markup, to target: UIStackView) {
+        switch node {
+        case let table as Markdown.Table:
+            target.addArrangedSubview(tableView(table))
+        case let heading as Heading:
+            let style: UIFont.TextStyle = heading.level == 1 ? .title2 : heading.level == 2 ? .title3 : .headline
+            let view = textView(inline(heading, font: .preferredFont(forTextStyle: style), traits: .traitBold))
+            view.accessibilityTraits.insert(.header)
+            target.addArrangedSubview(view)
+        case let code as CodeBlock:
+            target.addArrangedSubview(codeView(code.code, language: code.language))
+        case let html as HTMLBlock:
+            target.addArrangedSubview(codeView(html.rawHTML, language: nil))
+        case is Paragraph:
+            target.addArrangedSubview(textView(inline(node)))
+        case is BlockQuote:
+            let quote = stack()
+            appendBlocks(node, to: quote)
+            target.addArrangedSubview(inset(quote, background: .secondarySystemGroupedBackground))
+        case let list as OrderedList:
+            appendList(list, startingAt: list.startIndex, to: target)
+        case is UnorderedList:
+            appendList(node, startingAt: nil, to: target)
+        case is ThematicBreak:
+            let rule = UIView()
+            rule.backgroundColor = .separator
+            rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+            target.addArrangedSubview(rule)
+        default:
+            target.addArrangedSubview(plain(node.format()))
         }
     }
 
@@ -212,11 +227,24 @@ enum ChatMarkdown {
         return output
     }
 
-    private static func safeURL(_ source: String?) -> URL? {
+    fileprivate static func safeURL(_ source: String?) -> URL? {
         guard let source, let url = URL(string: source),
               let scheme = url.scheme?.lowercased(), ["https", "http", "mailto"].contains(scheme) else { return nil }
         if scheme != "mailto", url.host?.isEmpty != false { return nil }
         return url
+    }
+}
+
+@MainActor
+private final class ChatLinkInteraction: NSObject, UITextViewDelegate {
+    static let shared = ChatLinkInteraction()
+
+    func textView(_ textView: UITextView, shouldInteractWith url: URL,
+                  in characterRange: NSRange, interaction: UITextItemInteraction) -> Bool {
+        guard let destination = ChatMarkdown.safeURL(url.absoluteString) else { return false }
+        guard interaction == .invokeDefaultAction else { return true }
+        UIApplication.shared.open(destination)
+        return false
     }
 }
 
@@ -234,6 +262,8 @@ final class ChatMessageCell: UITableViewCell {
         userWidth
     ]
     private var message: ChatMessage?
+    private var renderedBlocks: [Markup] = []
+    private var interruptionLabel: UILabel?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -258,6 +288,7 @@ final class ChatMessageCell: UITableViewCell {
         if let current = self.message, current.role == message.role, current.text == message.text,
            current.interrupted == message.interrupted { return }
         if self.message?.role != message.role {
+            clearBody()
             NSLayoutConstraint.deactivate(responseEdges + userEdges)
             NSLayoutConstraint.activate(message.role == .user ? userEdges : responseEdges)
         }
@@ -268,24 +299,34 @@ final class ChatMessageCell: UITableViewCell {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if let message, traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory {
+            clearBody()
             renderBody(message)
         }
     }
 
-    private func renderBody(_ message: ChatMessage) {
+    private func clearBody() {
         for view in card.arrangedSubviews { view.removeFromSuperview() }
+        renderedBlocks.removeAll()
+        interruptionLabel = nil
+    }
+
+    private func renderBody(_ message: ChatMessage) {
         switch message.role {
         case .assistant:
             card.backgroundColor = .clear
             card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0)
-            ChatMarkdown.render(message.text, in: card)
+            interruptionLabel?.removeFromSuperview()
+            interruptionLabel = nil
+            ChatMarkdown.render(message.text, in: card, previous: &renderedBlocks)
             if message.interrupted {
                 let status = bodyLabel("Ответ прерван")
                 status.font = .preferredFont(forTextStyle: .footnote)
                 status.textColor = .secondaryLabel
                 card.addArrangedSubview(status)
+                interruptionLabel = status
             }
         case .user:
+            clearBody()
             card.backgroundColor = .secondarySystemGroupedBackground
             card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12)
             let font = UIFont.preferredFont(forTextStyle: .body)

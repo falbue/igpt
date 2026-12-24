@@ -16,6 +16,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     private var catalogTask: Task<Void, Never>?
     private var generation: (id: UUID, task: Task<Void, Never>)?
     private var draftReply = ""
+    private var displayedDraft = ""
     private var lastRender: TimeInterval = 0
     private var pendingRender: Task<Void, Never>?
     private var didScrollInitially = false
@@ -208,6 +209,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         let effort = model.efforts.first
         setStatus("Ожидание ответа…")
         draftReply = ""
+        displayedDraft = ""
         lastRender = 0
         let id = UUID()
         let task = Task { [weak self] in
@@ -250,6 +252,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
             if !save(updated) { chat = updated }
         }
         draftReply = ""
+        displayedDraft = ""
         generation = nil
         updateControls()
         updateMessages(follow: follow)
@@ -258,7 +261,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     private func receive(_ delta: String) {
         draftReply.append(delta)
         guard pendingRender == nil else { return }
-        let delay = 0.08 - (ProcessInfo.processInfo.systemUptime - lastRender)
+        let delay = 0.16 - (ProcessInfo.processInfo.systemUptime - lastRender)
         if delay <= 0 {
             renderDraft()
         } else {
@@ -279,7 +282,22 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         let follow = nearBottom
         lastRender = ProcessInfo.processInfo.systemUptime
         if status.text != nil { setStatus(nil) }
-        updateMessages(follow: follow)
+        guard displayedDraft != draftReply else { return }
+        let inserting = displayedDraft.isEmpty
+        displayedDraft = draftReply
+        let index = IndexPath(row: chat.messages.count, section: 0)
+        UIView.performWithoutAnimation {
+            if inserting {
+                table.insertRows(at: [index], with: .none)
+            } else if let cell = table.cellForRow(at: index) as? ChatMessageCell {
+                cell.configure(ChatMessage(role: .assistant, text: displayedDraft))
+                table.beginUpdates()
+                table.endUpdates()
+            }
+            if follow, view.window != nil {
+                table.scrollToRow(at: index, at: .bottom, animated: false)
+            }
+        }
     }
 
     private func save(_ updated: ChatRecord) -> Bool {
@@ -313,7 +331,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
 
     private func updateMessages(follow: Bool) {
         table.reloadData()
-        let count = chat.messages.count + (draftReply.isEmpty ? 0 : 1)
+        let count = chat.messages.count + (displayedDraft.isEmpty ? 0 : 1)
         if follow, count > 0, view.window != nil {
             table.layoutIfNeeded()
             table.scrollToRow(at: IndexPath(row: count - 1, section: 0), at: .bottom, animated: false)
@@ -321,13 +339,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        chat.messages.count + (draftReply.isEmpty ? 0 : 1)
+        chat.messages.count + (displayedDraft.isEmpty ? 0 : 1)
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "message", for: indexPath) as! ChatMessageCell
         let isDraft = indexPath.row == chat.messages.count
-        let message = isDraft ? ChatMessage(role: .assistant, text: draftReply) : chat.messages[indexPath.row]
+        let message = isDraft ? ChatMessage(role: .assistant, text: displayedDraft) : chat.messages[indexPath.row]
         cell.configure(message)
         return cell
     }
