@@ -225,7 +225,7 @@ final class ChatGPTAuth {
 
     func stream(
         model: String, effort: ChatReasoningEffort?, messages: [ChatMessage], clientID: String,
-        onDelta: (String) -> Void
+        onDelta: @MainActor (String) -> Void
     ) async throws -> String {
         let credentials = try await freshCredentials(for: clientID)
         try Task.checkCancellation()
@@ -236,7 +236,20 @@ final class ChatGPTAuth {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("Bearer " + credentials.accessToken, forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONEncoder().encode(ChatResponseRequest(model: model, effort: effort, messages: messages))
+        let context = ChatPreferences.compactContext ? 6 : nil
+        return try await Self.readResponse(request, http: http, model: model, effort: effort,
+                                           messages: messages, previousTurns: context, onDelta: onDelta)
+    }
+
+    nonisolated private static func readResponse(
+        _ base: URLRequest, http: URLSession, model: String, effort: ChatReasoningEffort?,
+        messages: [ChatMessage], previousTurns: Int?, onDelta: @MainActor (String) -> Void
+    ) async throws -> String {
+        var request = base
+        request.httpBody = try JSONEncoder().encode(ChatResponseRequest(
+            model: model, effort: effort, messages: messages, previousTurns: previousTurns
+        ))
+        try Task.checkCancellation()
 
         do {
             let (bytes, response) = try await http.bytes(for: request)
@@ -273,7 +286,7 @@ final class ChatGPTAuth {
                 case "response.output_text.delta", "response.refusal.delta":
                     if let delta = event.delta {
                         deltaText.append(delta)
-                        onDelta(delta)
+                        await onDelta(delta)
                     }
                 case "response.completed":
                     let final = event.response?.text ?? ""

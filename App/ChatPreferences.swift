@@ -60,6 +60,11 @@ enum ChatPreferences {
         set { defaults.set(newValue.rawValue, forKey: "chat.textSize") }
     }
 
+    static var compactContext: Bool {
+        get { defaults.object(forKey: "chat.compactContext") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "chat.compactContext") }
+    }
+
     static var followsResponse: Bool {
         get { defaults.object(forKey: "chat.follow") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "chat.follow") }

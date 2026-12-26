@@ -229,11 +229,18 @@ final class AccountViewController: UIViewController {
         if let current = accounts?.current, !models.isEmpty {
             let modelGroup = addSection("Чат")
             let selected = ChatPreferences.preferredModel(for: current.clientID)
-            let options = [("Автоматически", nil as String?)] + models.map { ($0.slug, Optional($0.slug)) }
-            addChoice("Модель по умолчанию", selection: selected ?? "Автоматически",
+            let options = [("Автоматически", nil as String?)] + ChatModel.choices(models).map { ($0.title, Optional($0.selectionID)) }
+            addChoice("Модель по умолчанию", selection: options.first { $0.1 == selected }?.0 ?? "Автоматически",
                       options: options.map { ($0.0, $0.1 == selected) }, in: modelGroup) { index in
                 ChatPreferences.setPreferredModel(options[index].1, for: current.clientID)
             }
+            modelGroup.addArrangedSubview(settingsDetail("Instant выбирает доступную модель Instant или модель с минимальным уровнем рассуждения."))
+            let compact = ChatPreferences.compactContext
+            addChoice("Контекст", selection: compact ? "Экономный" : "Полный",
+                      options: [("Экономный", compact), ("Полный", !compact)], in: modelGroup) { index in
+                ChatPreferences.compactContext = index == 0
+            }
+            modelGroup.addArrangedSubview(settingsDetail("В экономном режиме отправляются текущий запрос и 6 предыдущих запросов с ответами и вложениями. Более ранняя история остаётся на устройстве."))
         }
 
         let appearance = addSection("Оформление")

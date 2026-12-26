@@ -11,16 +11,41 @@ struct ChatModel: Decodable {
 
     let slug: String
     let visibility: String?
+    let displayName: String?
+    private var instant = false
+    var selectionID: String { instant ? "local:instant" : slug }
+    var title: String {
+        guard instant else { return slug }
+        let level = efforts.first.map { " · " + $0.rawValue } ?? ""
+        return "Instant · " + slug + level
+    }
+
+    static func choices(_ catalog: [ChatModel]) -> [ChatModel] {
+        let named = catalog.first {
+            ($0.slug + " " + ($0.displayName ?? "")).lowercased()
+                .split(whereSeparator: { !$0.isLetter }).contains("instant")
+        }
+        let fast = [ChatReasoningEffort.none, .minimal, .low].lazy.compactMap { level in
+            catalog.first { $0.efforts.first == level && $0.slug == "gpt-6.2-sol" }
+                ?? catalog.first { $0.efforts.first == level }
+        }.first
+        guard var preset = named ?? fast else { return catalog }
+        preset.instant = true
+        return [preset] + catalog
+    }
+
     let efforts: [ChatReasoningEffort]
 
     enum CodingKeys: String, CodingKey {
         case slug, visibility
+        case displayName = "display_name"
         case reasoningLevels = "supported_reasoning_levels"
     }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         slug = (try? values.decode(String.self, forKey: .slug)) ?? ""
+        displayName = try? values.decode(String.self, forKey: .displayName)
         visibility = try? values.decode(String.self, forKey: .visibility)
         let advertised = (try? values.decode([ReasoningLevel].self, forKey: .reasoningLevels))
             .map { $0.compactMap { $0.effort }.compactMap(ChatReasoningEffort.init(rawValue:)) }
@@ -133,10 +158,25 @@ struct ChatResponseRequest: Encodable {
     let stream = true
     let store = false
 
-    init(model: String, effort: ChatReasoningEffort?, messages: [ChatMessage]) {
+    init(model: String, effort: ChatReasoningEffort?, messages: [ChatMessage], previousTurns: Int? = nil) {
         self.model = model
         reasoning = effort.map { Reasoning(effort: $0) }
-        input = messages.compactMap { message in
+        // Keep whole turns, including the current prompt and its attachments.
+        var start = messages.startIndex
+        if let previousTurns {
+            var remaining = previousTurns
+            for index in messages.indices.reversed() {
+                let item = messages[index]
+                guard item.role == .user, !item.interrupted,
+                      !item.text.isEmpty || !item.supportedAttachments.isEmpty else { continue }
+                if remaining == 0 {
+                    start = index
+                    break
+                }
+                remaining -= 1
+            }
+        }
+        input = messages[start...].compactMap { message in
             guard !message.interrupted else { return nil }
             let attachments = message.role == .user ? message.supportedAttachments : []
             guard !message.text.isEmpty || !attachments.isEmpty else { return nil }

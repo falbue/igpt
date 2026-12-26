@@ -169,17 +169,17 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
             do {
                 let credentials = try await auth.freshCredentials(for: history.clientID)
                 let catalog = try await auth.models(for: credentials)
-                models = catalog
+                models = ChatModel.choices(catalog)
                 let preferred = ChatPreferences.preferredModel(for: history.clientID)
                 let configurable = catalog.filter { !$0.efforts.isEmpty }
-                let model = catalog.first { $0.slug == chat.model }
-                    ?? catalog.first { $0.slug == preferred }
+                let model = models.first { $0.selectionID == chat.model }
+                    ?? models.first { $0.selectionID == preferred }
                     ?? configurable.first { $0.slug == "gpt-6.2-sol" }
                     ?? configurable.first
                     ?? catalog.first
                 activeModel = model
                 updateModelMenu()
-                chat.model = model?.slug
+                chat.model = model?.selectionID
                 setStatus(model == nil ? "Подписка не вернула доступных моделей." : nil)
             } catch {
                 show(error)
@@ -213,13 +213,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     }
 
     private func updateModelMenu() {
-        let title = activeModel?.slug ?? "Модель чата"
-        modelButton.accessibilityValue = activeModel?.slug
+        let title = activeModel?.title ?? "Модель чата"
+        modelButton.accessibilityValue = activeModel?.title
         modelButton.menu = UIMenu(title: title, children: models.map { model in
-            UIAction(title: model.slug, state: model.slug == activeModel?.slug ? .on : .off) { [weak self] _ in
+            UIAction(title: model.title, state: model.selectionID == activeModel?.selectionID ? .on : .off) { [weak self] _ in
                 guard let self, self.generation == nil else { return }
                 var updated = self.chat
-                updated.model = model.slug
+                updated.model = model.selectionID
                 guard self.save(updated) else { return }
                 self.activeModel = model
                 self.updateModelMenu()
@@ -421,7 +421,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     private func receive(_ delta: String) {
         draftReply.append(delta)
         guard pendingRender == nil else { return }
-        let delay = 0.16 - (ProcessInfo.processInfo.systemUptime - lastRender)
+        let interval = ProcessInfo.processInfo.isLowPowerModeEnabled || displayedDraft.utf8.count > 4000 ? 0.5 : 0.25
+        let delay = interval - (ProcessInfo.processInfo.systemUptime - lastRender)
         if delay <= 0 {
             renderDraft()
         } else {
