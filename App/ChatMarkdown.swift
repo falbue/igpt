@@ -6,7 +6,7 @@ enum ChatMarkdown {
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     static func render(_ source: String, in stack: UIStackView, previous: inout [Markup]) {
-        let blocks = Array(Document(parsing: source).children)
+        let blocks = ChatSVG.blocks(source)
         if blocks.isEmpty {
             for view in stack.arrangedSubviews { view.removeFromSuperview() }
             stack.addArrangedSubview(plain(source))
@@ -119,6 +119,7 @@ enum ChatMarkdown {
     }
 
     private static func codeView(_ code: String, language: String?) -> UIView {
+        if let xml = ChatSVG.document(code) { return ChatSVGPreview(xml: xml) }
         let body = stack()
         if let language, !language.isEmpty { body.addArrangedSubview(plain(language, style: .caption1)) }
         let font = ChatPreferences.bodyFont()
@@ -385,8 +386,18 @@ final class ChatMessageCell: UITableViewCell {
             let lines = text.components(separatedBy: .newlines) + names
             let width = lines.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
             userWidth.constant = ceil(width) + 25
-            if !text.isEmpty { card.addArrangedSubview(ChatMarkdown.plain(text)) }
-            for name in names {
+            if let xml = ChatSVG.document(text) {
+                userWidth.constant = 350
+                card.addArrangedSubview(ChatSVGPreview(xml: xml))
+            } else if !text.isEmpty {
+                card.addArrangedSubview(ChatMarkdown.plain(text))
+            }
+            for (file, name) in zip(files, names) {
+                if file.kind == .text, let contents = String(data: file.data, encoding: .utf8),
+                   let xml = ChatSVG.document(contents) {
+                    userWidth.constant = 350
+                    card.addArrangedSubview(ChatSVGPreview(xml: xml))
+                }
                 card.addArrangedSubview(ChatMarkdown.plain(name, style: .footnote))
             }
         }

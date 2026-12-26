@@ -5,9 +5,12 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.2"
+    MARKETING_VERSION: "0.3.3"
     CURRENT_PROJECT_VERSION: "1"
 packages:
+  SwiftDraw:
+    url: https://github.com/swhitty/SwiftDraw.git
+    exactVersion: 0.25.3
   SwiftMarkdown:
     url: https://github.com/swiftlang/swift-markdown.git
     exactVersion: 0.4.0
@@ -17,6 +20,7 @@ targets:
     platform: iOS
     sources: [App]
     dependencies:
+      - package: SwiftDraw
       - package: SwiftMarkdown
         product: Markdown
     settings:

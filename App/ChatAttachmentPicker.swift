@@ -12,7 +12,8 @@ extension ChatAttachment {
         let name = String((override ?? url.lastPathComponent).prefix(160))
         let type = values.contentType ?? UTType(filenameExtension: url.pathExtension)
 
-        if isPhoto || type?.conforms(to: .image) == true {
+        let isSVG = type?.conforms(to: .svg) == true || url.pathExtension.lowercased() == "svg"
+        if !isSVG && (isPhoto || type?.conforms(to: .image) == true) {
             guard size <= 30 * 1024 * 1024 else { throw ImportIssue.tooLarge }
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -32,7 +33,7 @@ extension ChatAttachment {
         }
 
         let isPDF = type?.conforms(to: .pdf) == true
-        let looksTextual = type?.conforms(to: .text) == true || type?.conforms(to: .json) == true
+        let looksTextual = isSVG || type?.conforms(to: .text) == true || type?.conforms(to: .json) == true
         guard isPDF || looksTextual else { throw ImportIssue.unsupported }
         let limit = isPDF ? maxFileBytes : maxTextBytes
         guard size <= limit else { throw ImportIssue.tooLarge }
