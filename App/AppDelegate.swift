@@ -153,6 +153,7 @@ final class AccountViewController: UIViewController {
     private func signOut() {
         guard var updated = accounts, let credentials = updated.credentials else { return }
         perform { [self] in
+            auth.sessions.stopAll()
             let revoked = await auth.revoke(credentials)
             models = []
             updated.credentials = nil

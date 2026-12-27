@@ -32,6 +32,10 @@ final class ChatSVGPreview: UIView {
         let header = UIStackView(arrangedSubviews: [mode, copy])
         header.alignment = .center
         header.spacing = 8
+        picture.isUserInteractionEnabled = true
+        picture.accessibilityTraits = [.button, .image]
+        picture.accessibilityHint = "Открыть на весь экран"
+        picture.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(expand)))
         picture.contentMode = .scaleAspectFit
         picture.backgroundColor = .white
         picture.isAccessibilityElement = true
@@ -86,6 +90,26 @@ final class ChatSVGPreview: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { return nil }
 
+    @objc private func expand() {
+        guard let image = picture.image else { return }
+        var parent = next
+        while let current = parent {
+            if let presenter = current as? UIViewController {
+                let viewer = ChatSVGViewer(image: image)
+                let navigation = UINavigationController(rootViewController: viewer)
+                navigation.modalPresentationStyle = .fullScreen
+                presenter.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled)
+                let document = xml
+                Self.queue.async { [weak viewer] in
+                    guard viewer != nil, let large = Self.render(document, width: 2048, height: 2048) else { return }
+                    DispatchQueue.main.async { [weak viewer] in viewer?.display(large) }
+                }
+                return
+            }
+            parent = current.next
+        }
+    }
+
     private func updateMode() {
         let showCode = mode.selectedSegmentIndex == 1
         if showCode, source.text.isEmpty { source.text = xml }
@@ -93,12 +117,96 @@ final class ChatSVGPreview: UIView {
         source.isHidden = !showCode
     }
 
-    nonisolated private static func render(_ xml: String) -> UIImage? {
+    nonisolated private static func render(_ xml: String, width: CGFloat = 1024, height: CGFloat = 720) -> UIImage? {
         guard let data = ChatSVG.validated(xml), let svg = SVG(data: data),
               (0.01...32768).contains(svg.size.width), (0.01...32768).contains(svg.size.height)
         else { return nil }
-        let scale = min(1024 / svg.size.width, 720 / svg.size.height)
+        let scale = min(width / svg.size.width, height / svg.size.height)
         let size = CGSize(width: ceil(svg.size.width * scale), height: ceil(svg.size.height * scale))
         return svg.rasterize(size: size, scale: 1)
+    }
+}
+
+private final class ChatSVGViewer: UIViewController, UIScrollViewDelegate {
+    private let scroll = UIScrollView()
+    private let picture: UIImageView
+    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+
+    init(image: UIImage) {
+        picture = UIImageView(image: image)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { return nil }
+
+    deinit { try? FileManager.default.removeItem(at: folder) }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "SVG"
+        view.backgroundColor = .systemBackground
+        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self,
+                                                           action: #selector(close))
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Сохранить PNG", style: .plain,
+                                                            target: self, action: #selector(exportPNG))
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.backgroundColor = .white
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.delegate = self
+        scroll.maximumZoomScale = 8
+        picture.contentMode = .scaleAspectFit
+        scroll.addSubview(picture)
+        view.addSubview(scroll)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: safe.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: safe.trailingAnchor)
+        ])
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard picture.bounds.size != scroll.bounds.size else { return }
+        scroll.zoomScale = 1
+        picture.frame = CGRect(origin: .zero, size: scroll.bounds.size)
+        scroll.contentSize = scroll.bounds.size
+    }
+
+    func display(_ image: UIImage) { picture.image = image }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
+
+    @objc private func close() { dismiss(animated: !UIAccessibility.isReduceMotionEnabled) }
+
+    @objc private func exportPNG() {
+        guard let image = picture.image else { return }
+        navigationItem.rightBarButtonItem?.isEnabled = false
+        let destination = folder.appendingPathComponent("igpt.png")
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                Result {
+                    guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
+                    try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(),
+                                                            withIntermediateDirectories: true)
+                    try data.write(to: destination, options: [.atomic, .completeFileProtection])
+                }
+            }.value
+            guard let self else {
+                try? FileManager.default.removeItem(at: destination.deletingLastPathComponent())
+                return
+            }
+            navigationItem.rightBarButtonItem?.isEnabled = true
+            switch result {
+            case .success:
+                present(UIDocumentPickerViewController(forExporting: [destination], asCopy: true), animated: true)
+            case .failure:
+                let alert = UIAlertController(title: "Не удалось сохранить PNG", message: nil, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
+                present(alert, animated: true)
+            }
+        }
     }
 }

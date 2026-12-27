@@ -77,6 +77,7 @@ struct ChatGPTAccounts: Codable {
 
 @MainActor
 final class ChatGPTAuth {
+    let sessions = ChatSessions()
     private static let issuer = "https://auth.openai.com"
     private static let resource = "https://api.openai.com/v1"
     private static let registrationClient = "dynamic_agent_client"

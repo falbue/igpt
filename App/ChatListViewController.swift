@@ -20,6 +20,10 @@ final class ChatListViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Чаты"
+        auth.sessions.onChange = { [weak self] in
+            guard let self, self.navigationController?.topViewController === self else { return }
+            self.refreshList()
+        }
         let settingsButton = UIBarButtonItem(image: UIImage(systemName: "gearshape"), style: .plain,
                                             target: self, action: #selector(openAccount))
         settingsButton.accessibilityLabel = "Настройки"
@@ -30,6 +34,10 @@ final class ChatListViewController: UITableViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        refreshList()
+    }
+
+    private func refreshList() {
         tableView.backgroundColor = appBackground
         history = nil
         chats = []
@@ -59,6 +67,10 @@ final class ChatListViewController: UITableViewController {
         var content = cell.defaultContentConfiguration()
         content.text = chat.title
         content.secondaryText = chat.updatedAt.formatted(date: .abbreviated, time: .shortened)
+        if let history, auth.sessions.active(chat.id, account: history.clientID) != nil {
+            content.secondaryText = "Генерируется ответ…"
+            content.secondaryTextProperties.color = .systemBlue
+        }
         cell.contentConfiguration = content
         cell.accessoryType = .disclosureIndicator
         cell.backgroundColor = .clear
@@ -69,8 +81,10 @@ final class ChatListViewController: UITableViewController {
         tableView.deselectRow(at: indexPath, animated: true)
         guard let history else { return }
         do {
-            let chat = try history.load(chats[indexPath.row].id)
-            open(chat, history: history)
+            let id = chats[indexPath.row].id
+            let session = try auth.sessions.active(id, account: history.clientID)
+                ?? ChatSession(chat: history.load(id), history: history, auth: auth)
+            open(session)
         } catch {
             showError("Не удалось открыть чат.")
         }
@@ -81,7 +95,7 @@ final class ChatListViewController: UITableViewController {
         let chat = ChatRecord()
         do {
             try history.save(chat)
-            open(chat, history: history)
+            open(try ChatSession(chat: chat, history: history, auth: auth))
         } catch {
             showError("Не удалось сохранить новый чат.")
         }
@@ -89,8 +103,8 @@ final class ChatListViewController: UITableViewController {
 
     @objc private func openAccount() { showAccount() }
 
-    private func open(_ chat: ChatRecord, history: ChatHistory) {
-        let page = ChatViewController(chat: chat, history: history, auth: auth)
+    private func open(_ session: ChatSession) {
+        let page = ChatViewController(session: session, auth: auth)
         page.hidesBottomBarWhenPushed = true
         navigationController?.pushViewController(page, animated: !UIAccessibility.isReduceMotionEnabled)
     }

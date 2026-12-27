@@ -121,12 +121,36 @@ enum ChatMarkdown {
     private static func codeView(_ code: String, language: String?) -> UIView {
         if let xml = ChatSVG.document(code) { return ChatSVGPreview(xml: xml) }
         let body = stack()
-        if let language, !language.isEmpty { body.addArrangedSubview(plain(language, style: .caption1)) }
+        let caption = UILabel()
+        caption.font = .preferredFont(forTextStyle: .caption1)
+        caption.textColor = .secondaryLabel
+        caption.text = language?.isEmpty == false ? language : "Код"
+        let copy = UIButton(type: .system, primaryAction: UIAction { _ in
+            UIPasteboard.general.string = code
+            UIAccessibility.post(notification: .announcement, argument: "Код скопирован")
+        })
+        copy.setImage(UIImage(systemName: "doc.on.doc"), for: .normal)
+        copy.accessibilityLabel = "Скопировать блок кода"
+        copy.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        copy.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        body.addArrangedSubview(UIStackView(arrangedSubviews: [caption, copy]))
         let font = ChatPreferences.bodyFont()
-        let text = NSAttributedString(string: code, attributes: [
+        let text = NSMutableAttributedString(string: code, attributes: [
             .font: UIFont.monospacedSystemFont(ofSize: font.pointSize, weight: .regular),
             .foregroundColor: UIColor.label
         ])
+        ChatCode.highlight(code, language: language) { token, range in
+            let color: UIColor
+            switch token {
+            case .comment: color = .secondaryLabel
+            case .string: color = .systemRed
+            case .keyword: color = .systemPurple
+            case .number: color = .systemBlue
+            case .type: color = .systemIndigo
+            case .tag: color = .systemTeal
+            }
+            text.addAttribute(.foregroundColor, value: color, range: range)
+        }
         body.addArrangedSubview(textView(text))
         return inset(body, background: .secondarySystemGroupedBackground)
     }
@@ -294,15 +318,19 @@ private final class ChatLinkInteraction: NSObject, UITextViewDelegate {
 
 final class ChatMessageCell: UITableViewCell {
     private let card = ChatMarkdown.stack()
+    private let actions = UIStackView()
+    private lazy var emptyActions = actions.heightAnchor.constraint(equalToConstant: 0)
     private lazy var responseEdges = [
         card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-        card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12)
+        card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+        actions.leadingAnchor.constraint(equalTo: card.leadingAnchor)
     ]
     private lazy var userWidth = card.widthAnchor.constraint(equalToConstant: 0)
     private lazy var userEdges = [
         card.rightAnchor.constraint(equalTo: contentView.rightAnchor, constant: -12),
         card.leftAnchor.constraint(greaterThanOrEqualTo: contentView.leftAnchor, constant: 12),
         card.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.82),
+        actions.trailingAnchor.constraint(equalTo: card.trailingAnchor),
         userWidth
     ]
     private var message: ChatMessage?
@@ -318,15 +346,55 @@ final class ChatMessageCell: UITableViewCell {
         card.layer.cornerCurve = .continuous
         card.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(card)
+        actions.translatesAutoresizingMaskIntoConstraints = false
+        actions.alignment = .center
+        actions.spacing = 2
+        contentView.addSubview(actions)
         userWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
             card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
-            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4)
+            actions.topAnchor.constraint(equalTo: card.bottomAnchor),
+            actions.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
+            actions.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 8),
+            actions.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -8)
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { return nil }
+
+    func configureActions(versions: ChatRecord.Versions?, enabled: Bool,
+                          select: @escaping (Int) -> Void, perform: (() -> Void)?) {
+        for view in actions.arrangedSubviews { view.removeFromSuperview() }
+        emptyActions.isActive = versions == nil && perform == nil
+        func button(_ symbol: String, _ label: String, available: Bool = true, action: @escaping () -> Void) {
+            let item = UIButton(type: .system, primaryAction: UIAction { _ in action() })
+            item.setImage(UIImage(systemName: symbol), for: .normal)
+            item.accessibilityLabel = label
+            item.isEnabled = available
+            item.tintColor = .secondaryLabel
+            item.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            item.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            actions.addArrangedSubview(item)
+        }
+        if let versions {
+            let position = versions.selected
+            button("chevron.left", "Предыдущий вариант", available: enabled && position > 0) { select(position - 1) }
+            let number = UILabel()
+            number.font = .preferredFont(forTextStyle: .footnote)
+            number.textColor = .secondaryLabel
+            number.text = "\(position + 1) / \(versions.paths.count)"
+            actions.addArrangedSubview(number)
+            button("chevron.right", "Следующий вариант", available: enabled && position + 1 < versions.paths.count) {
+                select(position + 1)
+            }
+        }
+        if let perform {
+            let edit = message?.role == .user
+            button(edit ? "pencil" : "arrow.clockwise", edit ? "Изменить сообщение" : "Новый вариант ответа",
+                   available: enabled, action: perform)
+        }
+    }
 
     func configure(_ message: ChatMessage) {
         if let current = self.message, current.role == message.role, current.text == message.text,

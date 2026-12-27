@@ -2,10 +2,17 @@ import PhotosUI
 import UniformTypeIdentifiers
 import UIKit
 
-final class ChatViewController: UIViewController, UITableViewDataSource, UITextViewDelegate,
+final class ChatViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UITextViewDelegate,
                                 PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
-    private var chat: ChatRecord
-    private let history: ChatHistory
+    private let session: ChatSession
+    private var chat: ChatRecord {
+        get { session.chat }
+        set { session.chat = newValue }
+    }
+    private var history: ChatHistory { session.history }
+    private let jump = UIButton(type: .system)
+    private var draftSave: Task<Void, Never>?
+    private var draftDirty = false
     private let auth: ChatGPTAuth
     private let table = UITableView()
     private let composer = UITextView()
@@ -20,21 +27,20 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     private let attachmentButton = UIButton(type: .system)
     private let attachmentList = UIStackView()
     private var attachmentImport = false
-    private var outgoingAttachmentDraft: ChatRecord?
-    private var attachments: [ChatAttachment] = []
+    private var attachments: [ChatAttachment] {
+        get { session.draft.attachments }
+        set { session.draft.attachments = newValue }
+    }
     private var models: [ChatModel] = []
     private var activeModel: ChatModel?
     private var catalogTask: Task<Void, Never>?
-    private var generation: (id: UUID, task: Task<Void, Never>)?
-    private var draftReply = ""
     private var displayedDraft = ""
     private var lastRender: TimeInterval = 0
     private var pendingRender: Task<Void, Never>?
     private var didScrollInitially = false
 
-    init(chat: ChatRecord, history: ChatHistory, auth: ChatGPTAuth) {
-        self.chat = chat
-        self.history = history
+    init(session: ChatSession, auth: ChatGPTAuth) {
+        self.session = session
         self.auth = auth
         super.init(nibName: nil, bundle: nil)
     }
@@ -53,6 +59,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         table.separatorStyle = .none
         table.keyboardDismissMode = .interactive
         table.dataSource = self
+        table.delegate = self
         table.register(ChatMessageCell.self, forCellReuseIdentifier: "message")
         table.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(table)
@@ -115,15 +122,38 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
             placeholder.trailingAnchor.constraint(equalTo: composer.trailingAnchor, constant: -13),
             placeholder.topAnchor.constraint(equalTo: composer.topAnchor, constant: 10)
         ])
-        NotificationCenter.default.addObserver(self, selector: #selector(stopOnBackground(_:)),
+        jump.configuration = .filled()
+        jump.configuration?.cornerStyle = .capsule
+        jump.configuration?.image = UIImage(systemName: "arrow.down")
+        jump.accessibilityLabel = "К последнему сообщению"
+        jump.translatesAutoresizingMaskIntoConstraints = false
+        jump.isHidden = true
+        jump.addTarget(self, action: #selector(scrollToLast), for: .touchUpInside)
+        view.addSubview(jump)
+        NSLayoutConstraint.activate([
+            jump.trailingAnchor.constraint(equalTo: table.trailingAnchor, constant: -12),
+            jump.bottomAnchor.constraint(equalTo: table.bottomAnchor, constant: -8),
+            jump.widthAnchor.constraint(equalToConstant: 44),
+            jump.heightAnchor.constraint(equalToConstant: 44)
+        ])
+        NotificationCenter.default.addObserver(self, selector: #selector(saveDraft),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
+        composer.text = session.draft.text
+        refreshAttachmentList()
+        displayedDraft = session.partial
+        session.onDelta = { [weak self] in self?.receive() }
+        session.onFinish = { [weak self] error, stopped in self?.finishResponse(error, stopped: stopped) }
         limits.isHidden = true
         loadModels()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if !didScrollInitially {
+        if displayedDraft != session.partial {
+            displayedDraft = session.partial
+            updateMessages(follow: !didScrollInitially || (nearBottom && ChatPreferences.followsResponse))
+            didScrollInitially = true
+        } else if !didScrollInitially {
             didScrollInitially = true
             updateMessages(follow: true)
         }
@@ -131,7 +161,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        stopResponse()
+        saveDraft()
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -142,8 +172,23 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         }
     }
 
-    @objc private func stopOnBackground(_ notification: Notification) {
-        stopResponse()
+    @objc private func saveDraft() {
+        draftSave?.cancel()
+        guard draftDirty else { return }
+        do {
+            try history.saveDraft(session.draft, for: chat.summary.id)
+            draftDirty = false
+        } catch { setStatus("Не удалось сохранить черновик.") }
+    }
+
+    private func draftChanged() {
+        session.draft.text = composer.text ?? ""
+        draftDirty = true
+        draftSave?.cancel()
+        draftSave = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 900_000_000) } catch { return }
+            self?.saveDraft()
+        }
     }
 
     private func configure(_ button: UIButton, _ label: String, action: Selector) {
@@ -189,6 +234,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     }
 
     func textViewDidChange(_ textView: UITextView) {
+        draftChanged()
         updateControls()
     }
 
@@ -197,7 +243,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     }
 
     private func updateControls() {
-        let generating = generation != nil
+        let generating = session.generating
         let available = activeModel != nil
         submit.setTitle(nil, for: .normal)
         let image = UIImage(systemName: generating ? "stop.fill" : "arrow.up.circle.fill",
@@ -217,7 +263,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         modelButton.accessibilityValue = activeModel?.title
         modelButton.menu = UIMenu(title: title, children: models.map { model in
             UIAction(title: model.title, state: model.selectionID == activeModel?.selectionID ? .on : .off) { [weak self] _ in
-                guard let self, self.generation == nil else { return }
+                guard let self, !self.session.generating else { return }
                 var updated = self.chat
                 updated.model = model.selectionID
                 guard self.save(updated) else { return }
@@ -284,6 +330,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
                 return
             }
             attachments.append(attachment)
+            draftChanged()
+            saveDraft()
             setStatus(nil)
             refreshAttachmentList()
         case let .failure(error):
@@ -302,6 +350,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
             let remove = UIButton(type: .system, primaryAction: UIAction { [weak self] _ in
                 guard let self, self.attachments.indices.contains(index) else { return }
                 self.attachments.remove(at: index)
+                self.draftChanged()
+                self.saveDraft()
                 self.refreshAttachmentList()
                 self.updateControls()
             })
@@ -316,8 +366,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     }
 
     @objc private func sendOrStop() {
-        if generation != nil {
-            stopResponse()
+        if session.generating {
+            session.stop()
             return
         }
         let text = typedMessage
@@ -326,12 +376,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         var updated = chat
         updated.add(ChatMessage(role: .user, text: text, attachments: attachments.isEmpty ? nil : attachments))
         guard save(updated) else { return }
-        if !attachments.isEmpty { outgoingAttachmentDraft = previous }
+        let rollback = attachments.isEmpty ? nil : previous
         composer.text = ""
         attachments.removeAll()
+        draftChanged()
+        saveDraft()
         refreshAttachmentList()
         composer.resignFirstResponder()
-        startResponse(model: model)
+        startResponse(model: model, previous: rollback)
     }
 
     private var canRetry: Bool {
@@ -341,86 +393,44 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
     }
 
     @objc private func retryResponse() {
-        guard canRetry, generation == nil, let model = activeModel else { return }
-        startResponse(model: model)
+        guard canRetry, !session.generating, let model = activeModel else { return }
+        let index = chat.messages.last?.role == .assistant ? chat.messages.count - 1 : nil
+        startResponse(model: model, replacing: index)
     }
 
     @objc private func openLimits() {
         UIApplication.shared.open(URL(string: "https://chatgpt.com/settings/usage")!)
     }
 
-    private func startResponse(model: ChatModel) {
-        let messages = chat.messages
-        let effort = model.efforts.first
+    private func startResponse(model: ChatModel, replacing index: Int? = nil, previous: ChatRecord? = nil) {
         setStatus("Ожидание ответа…")
-        draftReply = ""
         displayedDraft = ""
         lastRender = 0
-        let id = UUID()
-        let task = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let text = try await auth.stream(model: model.slug, effort: effort, messages: messages, clientID: history.clientID) {
-                    [weak self] delta in
-                    if self?.generation?.id == id { self?.receive(delta) }
-                }
-                guard generation?.id == id else { return }
-                draftReply = text
-                setStatus(nil)
-                finishResponse(completed: true)
-            } catch {
-                guard generation?.id == id else { return }
-                restoreRejectedAttachmentDraft()
-                show(error)
-                finishResponse(completed: false)
-            }
-        }
-        generation = (id, task)
+        session.start(model, replacing: index, previous: previous)
         updateControls()
         updateMessages(follow: true)
     }
 
-    private func stopResponse() {
-        guard let generation else { return }
-        generation.task.cancel()
-        setStatus("Ответ остановлен.")
-        finishResponse(completed: false)
-    }
-
-    private func restoreRejectedAttachmentDraft() {
-        guard draftReply.isEmpty, let previous = outgoingAttachmentDraft,
-              let message = chat.messages.last, let sent = message.attachments,
-              save(previous) else { return }
-        if composer.text?.isEmpty != false {
-            composer.text = message.text
-        } else if !message.text.isEmpty {
-            composer.text = message.text + "\n" + (composer.text ?? "")
-        }
-        attachments = sent
-        refreshAttachmentList()
-    }
-
-    private func finishResponse(completed: Bool) {
-        outgoingAttachmentDraft = nil
+    private func finishResponse(_ error: Error?, stopped: Bool) {
         pendingRender?.cancel()
         pendingRender = nil
-        lastRender = 0
         let follow = nearBottom
-        if !draftReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            var updated = chat
-            updated.add(ChatMessage(role: .assistant, text: draftReply, interrupted: !completed))
-            if !save(updated) { chat = updated }
-        }
-        draftReply = ""
         displayedDraft = ""
-        generation = nil
+        title = chat.summary.title
+        if let error {
+            composer.text = session.draft.text
+            refreshAttachmentList()
+            show(error)
+        } else {
+            setStatus(stopped ? "Ответ остановлен." : nil)
+        }
         updateControls()
         updateMessages(follow: follow && ChatPreferences.followsResponse)
     }
 
-    private func receive(_ delta: String) {
-        draftReply.append(delta)
+    private func receive() {
         guard pendingRender == nil else { return }
+        guard viewIfLoaded?.window != nil else { return }
         let interval = ProcessInfo.processInfo.isLowPowerModeEnabled || displayedDraft.utf8.count > 4000 ? 0.5 : 0.25
         let delay = interval - (ProcessInfo.processInfo.systemUptime - lastRender)
         if delay <= 0 {
@@ -443,9 +453,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         let follow = nearBottom
         lastRender = ProcessInfo.processInfo.systemUptime
         if status.text != nil { setStatus(nil) }
-        guard displayedDraft != draftReply else { return }
+        guard displayedDraft != session.partial else { return }
         let inserting = displayedDraft.isEmpty
-        displayedDraft = draftReply
+        displayedDraft = session.partial
         let index = IndexPath(row: chat.messages.count, section: 0)
         UIView.performWithoutAnimation {
             if inserting {
@@ -486,6 +496,54 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         limits.isHidden = true
     }
 
+    private func selectVersion(_ number: Int, at index: Int) {
+        guard !session.generating, chat.messages.indices.contains(index) else { return }
+        var updated = chat
+        updated.select(number, at: index)
+        guard save(updated) else { return }
+        setStatus(nil)
+        updateControls()
+        updateMessages(follow: false)
+        table.scrollToRow(at: IndexPath(row: index, section: 0), at: .top, animated: false)
+    }
+
+    private func changeMessage(at index: Int) {
+        guard !session.generating, chat.messages.indices.contains(index) else { return }
+        guard let model = activeModel else {
+            setStatus("Для нового ответа подключитесь к ChatGPT.")
+            return
+        }
+        let message = chat.messages[index]
+        if message.role == .assistant {
+            guard index > 0, chat.messages[index - 1].role == .user else { return }
+            startResponse(model: model, replacing: index)
+        } else {
+            let editor = ChatEditController(message: message) { [weak self] text in
+                guard let self, !self.session.generating else { return }
+                var updated = self.chat
+                updated.fork(at: index, replacingWith: ChatMessage(role: .user, text: text))
+                if self.save(updated) { self.startResponse(model: model) }
+            }
+            present(UINavigationController(rootViewController: editor), animated: !UIAccessibility.isReduceMotionEnabled)
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        jump.isHidden = nearBottom
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        jump.isHidden = nearBottom
+    }
+
+    @objc private func scrollToLast() {
+        let count = table.numberOfRows(inSection: 0)
+        guard count > 0 else { return }
+        table.scrollToRow(at: IndexPath(row: count - 1, section: 0), at: .bottom,
+                          animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
     private var nearBottom: Bool {
         table.contentSize.height - (table.contentOffset.y + table.bounds.height) < 100
     }
@@ -508,6 +566,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITextV
         let isDraft = indexPath.row == chat.messages.count
         let message = isDraft ? ChatMessage(role: .assistant, text: displayedDraft) : chat.messages[indexPath.row]
         cell.configure(message)
+        let index = indexPath.row
+        let action: (() -> Void)? = isDraft ? nil : { [weak self] in self?.changeMessage(at: index) }
+        cell.configureActions(versions: chat.choices(at: index), enabled: !session.generating,
+                              select: { [weak self] in self?.selectVersion($0, at: index) }, perform: action)
         return cell
     }
 }

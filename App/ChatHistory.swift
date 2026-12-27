@@ -23,6 +23,9 @@ struct ChatMessage: Codable {
     var interrupted = false
     var attachments: [ChatAttachment]? = nil
 
+    // A group identifies alternative continuations starting at this message.
+    var group: UUID? = nil
+
     // Keep reading history created in 0.3.0 without sending its old recordings.
     var supportedAttachments: [ChatAttachment] { (attachments ?? []).filter { $0.kind != .audio } }
 }
@@ -38,6 +41,50 @@ struct ChatRecord: Codable {
     var model: String?
     var messages: [ChatMessage] = []
 
+    struct Versions: Codable {
+        var selected: Int
+        // The selected continuation lives in messages. Its slot stays empty.
+        var paths: [[ChatMessage]]
+    }
+    var versions: [UUID: Versions]?
+
+    func choices(at index: Int) -> Versions? {
+        guard messages.indices.contains(index), let key = messages[index].group else { return nil }
+        return versions?[key]
+    }
+
+    mutating func fork(at index: Int, replacingWith message: ChatMessage) {
+        let key = messages[index].group ?? UUID()
+        var choices = versions?[key] ?? Versions(selected: 0, paths: [[]])
+        let sharedFiles = messages[index].attachments
+        messages[index].group = key
+        choices.paths[choices.selected] = Array(messages[index...])
+        // Editing changes text only. Keep shared files once, on the selected message.
+        choices.paths[choices.selected][0].attachments = nil
+        choices.selected = choices.paths.count
+        choices.paths.append([])
+        if versions == nil { versions = [:] }
+        versions?[key] = choices
+        messages.removeSubrange(index...)
+        var replacement = message
+        replacement.group = key
+        replacement.attachments = sharedFiles
+        add(replacement)
+    }
+
+    mutating func select(_ number: Int, at index: Int) {
+        guard var choices = choices(at: index), let key = messages[index].group,
+              choices.paths.indices.contains(number), !choices.paths[number].isEmpty else { return }
+        choices.paths[choices.selected] = Array(messages[index...])
+        choices.paths[number][0].attachments = messages[index].attachments
+        choices.paths[choices.selected][0].attachments = nil
+        messages.removeSubrange(index...)
+        for message in choices.paths[number] { add(message) }
+        choices.paths[number] = []
+        choices.selected = number
+        versions?[key] = choices
+    }
+
     mutating func add(_ message: ChatMessage) {
         if messages.isEmpty && message.role == .user {
             let text = message.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -46,6 +93,11 @@ struct ChatRecord: Codable {
         messages.append(message)
         summary.updatedAt = Date()
     }
+}
+
+struct ChatDraft: Codable, Equatable {
+    var text = ""
+    var attachments: [ChatAttachment] = []
 }
 
 struct ChatHistory {
@@ -83,6 +135,22 @@ struct ChatHistory {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try JSONEncoder().encode(chat).write(to: file(for: chat.summary.id),
                                              options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    // Separate files prevent a draft edit from overwriting a completed response.
+    func draft(_ id: UUID) throws -> ChatDraft {
+        let url = file(for: id).appendingPathExtension("draft")
+        guard FileManager.default.fileExists(atPath: url.path) else { return ChatDraft() }
+        return try JSONDecoder().decode(ChatDraft.self, from: Data(contentsOf: url))
+    }
+
+    func saveDraft(_ draft: ChatDraft, for id: UUID) throws {
+        let url = file(for: id).appendingPathExtension("draft")
+        if draft == ChatDraft() {
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            return
+        }
+        try JSONEncoder().encode(draft).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     private func file(for id: UUID) -> URL {
