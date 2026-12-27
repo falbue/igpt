@@ -114,6 +114,15 @@ struct ChatChecks {
         let restored = try history.draft(id)
         precondition(restored == ChatDraft(text: "reject", attachments: [photo]))
 
+        let memory = ChatHistory(clientID: "temp", root: root, temporary: true)
+        let transient = try ChatSession(chat: first, history: memory, auth: auth)
+        transient.start(model)
+        while auth.pending["A"] == nil { await Task.yield() }
+        auth.pending.removeValue(forKey: "A")!.resume(returning: "temporary")
+        while transient.generating { await Task.yield() }
+        precondition(transient.chat.messages.last?.text == "temporary")
+        precondition(!FileManager.default.fileExists(atPath: memory.directory.path))
+
         let code = "let name = \"🌍\" // пример\nlet count = 42"
         var tokens: [String] = []
         ChatCode.highlight(code, language: "swift") { _, range in tokens.append((code as NSString).substring(with: range)) }

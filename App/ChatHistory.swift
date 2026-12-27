@@ -102,10 +102,12 @@ struct ChatDraft: Codable, Equatable {
 
 struct ChatHistory {
     let clientID: String
-    private let directory: URL
+    let directory: URL
+    let temporary: Bool
 
     init(clientID: String, root: URL = FileManager.default.urls(for: .applicationSupportDirectory,
-                                                                  in: .userDomainMask)[0]) {
+                                                                  in: .userDomainMask)[0], temporary: Bool = false) {
+        self.temporary = temporary
         self.clientID = clientID
         directory = root.appendingPathComponent("Chats", isDirectory: true)
             .appendingPathComponent(Data(clientID.utf8).base64EncodedString()
@@ -114,6 +116,7 @@ struct ChatHistory {
     }
 
     func list() throws -> [ChatRecord.Summary] {
+        guard !temporary else { return [] }
         let files: [URL]
         do {
             files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
@@ -132,6 +135,7 @@ struct ChatHistory {
     }
 
     func save(_ chat: ChatRecord) throws {
+        guard !temporary else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try JSONEncoder().encode(chat).write(to: file(for: chat.summary.id),
                                              options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -139,12 +143,14 @@ struct ChatHistory {
 
     // Separate files prevent a draft edit from overwriting a completed response.
     func draft(_ id: UUID) throws -> ChatDraft {
+        guard !temporary else { return ChatDraft() }
         let url = file(for: id).appendingPathExtension("draft")
         guard FileManager.default.fileExists(atPath: url.path) else { return ChatDraft() }
         return try JSONDecoder().decode(ChatDraft.self, from: Data(contentsOf: url))
     }
 
     func saveDraft(_ draft: ChatDraft, for id: UUID) throws {
+        guard !temporary else { return }
         let url = file(for: id).appendingPathExtension("draft")
         if draft == ChatDraft() {
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
@@ -153,7 +159,7 @@ struct ChatHistory {
         try JSONEncoder().encode(draft).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
-    private func file(for id: UUID) -> URL {
+    func file(for id: UUID) -> URL {
         directory.appendingPathComponent(id.uuidString).appendingPathExtension("json")
     }
 }

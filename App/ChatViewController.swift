@@ -5,6 +5,8 @@ import UIKit
 final class ChatViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UITextViewDelegate,
                                 PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
     private let session: ChatSession
+    private let customTitle: String?
+    private var chatTitle: String { history.temporary ? "Временный чат" : (customTitle ?? chat.summary.title) }
     private var chat: ChatRecord {
         get { session.chat }
         set { session.chat = newValue }
@@ -39,7 +41,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var pendingRender: Task<Void, Never>?
     private var didScrollInitially = false
 
-    init(session: ChatSession, auth: ChatGPTAuth) {
+    init(session: ChatSession, auth: ChatGPTAuth, customTitle: String?) {
+        self.customTitle = customTitle
         self.session = session
         self.auth = auth
         super.init(nibName: nil, bundle: nil)
@@ -50,7 +53,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = chat.summary.title
+        title = chatTitle
         navigationItem.largeTitleDisplayMode = .never
         modelButton.accessibilityLabel = "Модель чата"
         navigationItem.rightBarButtonItem = modelButton
@@ -72,6 +75,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         composer.textContainerInset = UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
         composer.accessibilityLabel = "Сообщение"
         composer.delegate = self
+        if history.temporary { placeholder.text = "Без сохранения истории" }
         placeholder.textColor = .secondaryLabel
         placeholder.isAccessibilityElement = false
         placeholder.isUserInteractionEnabled = false
@@ -157,6 +161,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             didScrollInitially = true
             updateMessages(follow: true)
         }
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if parent == nil, history.temporary { session.stop() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -416,7 +425,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         pendingRender = nil
         let follow = nearBottom
         displayedDraft = ""
-        title = chat.summary.title
+        title = chatTitle
         if let error {
             composer.text = session.draft.text
             refreshAttachmentList()
@@ -475,7 +484,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         do {
             try history.save(updated)
             chat = updated
-            title = chat.summary.title
+            title = chatTitle
             return true
         } catch {
             setStatus("Не удалось сохранить изменения чата.")
