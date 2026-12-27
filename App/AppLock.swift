@@ -14,6 +14,7 @@ final class AppLock {
         }
     }
 
+    var onReveal: (() -> Void)?
     private weak var content: UIWindow?
     private var cover: UIWindow?
     private var authentication: LAContext?
@@ -91,5 +92,6 @@ final class AppLock {
         content?.makeKeyAndVisible()
         cover?.isHidden = true
         cover = nil
+        onReveal?()
     }
 }

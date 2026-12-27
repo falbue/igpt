@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sea" x1=".15" x2=".65" y2="1">
+      <stop stop-color="#28d5b3"/><stop offset=".58" stop-color="#059c98"/><stop offset="1" stop-color="#006775"/>
+    </linearGradient>
+    <linearGradient id="white" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#ebfffc"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#sea)"/>
+  <path fill="#003f52" opacity=".48" d="M851 604C851 648 831 698 792 736L824 833Q829 848 812 846L655 792H548C429 792 341 708 341 605S429 418 548 418H644C758 418 851 501 851 604Z"/>
+  <path fill="#bffbf3" d="M851 584C851 628 831 678 792 716L824 813Q829 828 812 826L655 772H548C429 772 341 688 341 585S429 398 548 398H644C758 398 851 481 851 584Z"/>
+  <path fill="#007771" d="M446 186H505C636 186 741 288 741 422S636 659 505 659H406L225 732Q204 740 211 716L246 594C183 545 157 488 157 422C157 284 270 186 397 186Z"/>
+  <path fill="url(#white)" d="M446 166H505C636 166 741 268 741 402S636 639 505 639H406L225 712Q204 720 211 696L246 574C183 525 157 468 157 402C157 264 270 166 397 166Z"/>
+  <g fill="#069b94"><circle cx="318" cy="405" r="41"/><circle cx="449" cy="405" r="41"/><circle cx="580" cy="405" r="41"/></g>
+</svg>

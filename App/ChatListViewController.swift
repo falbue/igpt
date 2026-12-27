@@ -1,6 +1,7 @@
 import UIKit
 
 final class ChatListViewController: UITableViewController, UISearchResultsUpdating {
+    var onReady: (() -> Void)?
     private let search = UISearchController(searchResultsController: nil)
     private var exportFolder: URL?
     private var presenter: UIViewController { search.isActive ? search : self }
@@ -50,12 +51,19 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
         settingsButton.accessibilityLabel = "Настройки"
         newChatButton.accessibilityLabel = "Новый чат"
         navigationItem.rightBarButtonItems = [settingsButton, temporary, newChatButton]
+        NotificationCenter.default.addObserver(self, selector: #selector(updateInbox),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "chat")
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         refreshList()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        DispatchQueue.main.async { [weak self] in self?.onReady?() }
     }
 
     private func refreshList() {
@@ -89,6 +97,7 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
         }
         for item in [newChatButton, temporary, filters] { item.isEnabled = history != nil }
         search.searchBar.isUserInteractionEnabled = history != nil
+        updateInbox()
         tableView.reloadData()
     }
 
@@ -203,13 +212,23 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
         opening?.cancel()
     }
 
-    @objc private func createChat() {
-        guard let history else { return }
-        let chat = ChatRecord()
+    @objc private func createChat() { launch(.new) }
+
+    func launch(_ route: ChatRoute) {
+        guard let history else {
+            showError("Сначала войдите через ChatGPT в настройках.")
+            return
+        }
+        if route == .temporary { startTemporary(); return }
+        var chat = ChatRecord()
+        if let role = ChatInstructions.Role(rawValue: route.rawValue) {
+            chat.summary.title = role.title
+            chat.instructions = ChatInstructions(role: role)
+        }
         do {
             try history.save(chat)
             if case .folder(let name) = filter { change(chat.summary.id) { $0.folder = name } }
-            open(try ChatSession(chat: chat, history: history, auth: auth))
+            open(try ChatSession(chat: chat, history: history, auth: auth), scan: route == .scan)
         } catch {
             showError("Не удалось сохранить новый чат.")
         }
@@ -217,8 +236,9 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
 
     @objc private func openAccount() { showAccount() }
 
-    private func open(_ session: ChatSession) {
+    private func open(_ session: ChatSession, scan: Bool = false) {
         let page = ChatViewController(session: session, auth: auth, customTitle: library[session.chat.summary.id].title)
+        page.scanOnOpen = scan
         page.hidesBottomBarWhenPushed = true
         if search.isActive { search.isActive = false }
         navigationController?.pushViewController(page, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -431,5 +451,50 @@ extension ChatListViewController: UIDocumentPickerDelegate {
     private func clearExport() {
         if let exportFolder { try? FileManager.default.removeItem(at: exportFolder) }
         exportFolder = nil
+    }
+}
+
+private extension ChatListViewController {
+    @objc func updateInbox() {
+        guard history != nil, let inbox = try? ShareInbox.shared(),
+              let items = try? inbox.pending(), !items.isEmpty else {
+            tableView.tableHeaderView = nil
+            return
+        }
+        let button = UIButton(configuration: .tinted())
+        button.configuration?.image = UIImage(systemName: "tray.and.arrow.down")
+        button.configuration?.imagePadding = 8
+        button.configuration?.title = "Импортировать · \(items.count)"
+        button.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 52)
+        button.addTarget(self, action: #selector(importShared), for: .touchUpInside)
+        tableView.tableHeaderView = button
+    }
+
+    @objc func importShared() {
+        guard let history, let inbox = try? ShareInbox.shared(),
+              let url = try? inbox.pending().first else { updateInbox(); return }
+        let alert = UIAlertController(title: "Импортировать черновик?",
+                                      message: "Первый материал из очереди откроется в новом чате текущего аккаунта.",
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Открыть", style: .default) { [weak self] _ in
+            guard let self, self.history?.clientID == history.clientID else { return }
+            do {
+                let draft = try inbox.read(url)
+                var chat = ChatRecord()
+                chat.summary.title = "Из «Поделиться»"
+                try history.save(chat)
+                try history.saveDraft(draft, for: chat.summary.id)
+                let session = try ChatSession(chat: chat, history: history, auth: self.auth)
+                try FileManager.default.removeItem(at: url)
+                self.updateInbox()
+                self.open(session)
+            } catch { self.showError("Не удалось импортировать материал.") }
+        })
+        alert.addAction(UIAlertAction(title: "Удалить из очереди", style: .destructive) { [weak self] _ in
+            do { try FileManager.default.removeItem(at: url); self?.updateInbox() }
+            catch { self?.showError("Не удалось удалить черновик.") }
+        })
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        presenter.present(alert, animated: true)
     }
 }

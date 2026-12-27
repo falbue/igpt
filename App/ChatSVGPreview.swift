@@ -1,4 +1,5 @@
 import SwiftDraw
+import BeautifulMermaid
 import UIKit
 
 @MainActor
@@ -18,16 +19,21 @@ final class ChatSVGPreview: UIView {
     private let mode = UISegmentedControl(items: ["SVG", "Код"])
     private let xml: String
 
-    init(xml: String) {
+    private let mermaid: Bool
+
+    init(xml: String, mermaid: Bool = false) {
+        self.mermaid = mermaid
         self.xml = xml
         super.init(frame: .zero)
         backgroundColor = .secondarySystemGroupedBackground
         layer.cornerRadius = 12
         clipsToBounds = true
 
+        let kind = mermaid ? "Mermaid" : "SVG"
+        mode.setTitle(kind, forSegmentAt: 0)
         let copy = UIButton(type: .system)
         copy.setImage(UIImage(systemName: "doc.on.doc"), for: .normal)
-        copy.accessibilityLabel = "Скопировать SVG"
+        copy.accessibilityLabel = "Скопировать " + kind
         copy.addAction(UIAction { _ in UIPasteboard.general.string = xml }, for: .touchUpInside)
         mode.selectedSegmentIndex = 0
         mode.addAction(UIAction { [weak self] _ in self?.updateMode() }, for: .valueChanged)
@@ -41,7 +47,7 @@ final class ChatSVGPreview: UIView {
         picture.contentMode = .scaleAspectFit
         picture.backgroundColor = .white
         picture.isAccessibilityElement = true
-        picture.accessibilityLabel = "Изображение SVG"
+        picture.accessibilityLabel = "Изображение " + kind
         source.backgroundColor = .clear
         source.isEditable = false
         source.isHidden = true
@@ -67,17 +73,18 @@ final class ChatSVGPreview: UIView {
             source.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
-        if ChatPreferences.cacheSVG, let cached = Self.cache.object(forKey: xml as NSString) {
+        let cacheKey = kind + xml
+        if ChatPreferences.cacheSVG, let cached = Self.cache.object(forKey: cacheKey as NSString) {
             picture.image = cached
         } else {
-            Self.queue.async { [weak self] in
+            Self.queue.asyncAfter(deadline: .now() + (mermaid ? 0.3 : 0)) { [weak self] in
                 guard self != nil else { return }
-                let image = Self.render(xml)
+                let image = mermaid ? Self.diagram(xml) : Self.render(xml)
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     if let image {
                         if ChatPreferences.cacheSVG && !ChatPreferences.hot {
-                            Self.cache.setObject(image, forKey: xml as NSString,
+                            Self.cache.setObject(image, forKey: cacheKey as NSString,
                                                  cost: Int(image.size.width * image.size.height) * 4)
                         }
                         self.picture.image = image
@@ -100,9 +107,11 @@ final class ChatSVGPreview: UIView {
         while let current = parent {
             if let presenter = current as? UIViewController {
                 let viewer = ChatSVGViewer(image: image)
+                viewer.title = mermaid ? "Mermaid" : "SVG"
                 let navigation = UINavigationController(rootViewController: viewer)
                 navigation.modalPresentationStyle = .fullScreen
                 presenter.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled)
+                if mermaid { return }
                 let document = xml
                 Self.queue.async { [weak viewer] in
                     guard viewer != nil, let large = Self.render(document, width: 2048, height: 2048) else { return }
@@ -119,6 +128,14 @@ final class ChatSVGPreview: UIView {
         if showCode, source.text.isEmpty { source.text = xml }
         picture.isHidden = showCode
         source.isHidden = !showCode
+    }
+
+    nonisolated private static func diagram(_ source: String) -> UIImage? {
+        guard source.utf8.count <= 12000, source.split(separator: "\n").count <= 120,
+              let layout = try? MermaidRenderer.layout(source),
+              (1...16000).contains(layout.width), (1...16000).contains(layout.height) else { return nil }
+        let scale = min(2, 2048 / max(layout.width, layout.height))
+        return MermaidImageRenderer().renderImage(from: layout, scale: CGFloat(scale))
     }
 
     nonisolated private static func render(_ xml: String, width: CGFloat = 1024, height: CGFloat = 720) -> UIImage? {
@@ -148,7 +165,6 @@ private final class ChatSVGViewer: UIViewController, UIScrollViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "SVG"
         view.backgroundColor = .systemBackground
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self,
                                                            action: #selector(close))

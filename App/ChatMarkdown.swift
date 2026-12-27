@@ -6,7 +6,7 @@ enum ChatMarkdown {
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     static func render(_ source: String, in stack: UIStackView, previous: inout [Markup]) {
-        let blocks = ChatSVG.blocks(source)
+        let blocks = ChatSVG.blocks(ChatSVG.document(source) == nil ? ChatFormula.prepare(source) : source)
         if blocks.isEmpty {
             for view in stack.arrangedSubviews { view.removeFromSuperview() }
             stack.addArrangedSubview(plain(source))
@@ -119,6 +119,10 @@ enum ChatMarkdown {
     }
 
     private static func codeView(_ code: String, language: String?) -> UIView {
+        let kind = language?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if kind == "mermaid" { return ChatSVGPreview(xml: code, mermaid: true) }
+        if ["math", "tex", "latex"].contains(kind),
+           let formula = ChatMathView.block(code.trimmingCharacters(in: .whitespacesAndNewlines)) { return formula }
         if let xml = ChatSVG.document(code) { return ChatSVGPreview(xml: xml) }
         let body = stack()
         let caption = UILabel()
@@ -221,7 +225,13 @@ enum ChatMarkdown {
             switch item {
             case let text as Markdown.Text: literal = text.string
             case let code as InlineCode:
-                literal = code.code
+                if let formula = ChatFormula.decode(code.code) {
+                    if let image = ChatMathView.inline(formula, font: font) {
+                        output.append(image)
+                        return
+                    }
+                    literal = formula
+                } else { literal = code.code }
                 attributes[.font] = UIFont.monospacedSystemFont(ofSize: font.pointSize, weight: .regular)
                 attributes[.backgroundColor] = UIColor.tertiarySystemFill
             case is Strong: traits.insert(.traitBold)
@@ -364,7 +374,7 @@ final class ChatMessageCell: UITableViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { return nil }
 
-    func configureActions(versions: ChatRecord.Versions?, enabled: Bool,
+    func configureActions(speak: (() -> Void)?, versions: ChatRecord.Versions?, enabled: Bool,
                           select: @escaping (Int) -> Void, perform: (() -> Void)?) {
         for view in actions.arrangedSubviews { view.removeFromSuperview() }
         emptyActions.isActive = versions == nil && perform == nil
@@ -390,6 +400,7 @@ final class ChatMessageCell: UITableViewCell {
                 select(position + 1)
             }
         }
+        if let speak { button("speaker.wave.2", "Прочитать вслух", action: speak) }
         if let perform {
             let edit = message?.role == .user
             button(edit ? "pencil" : "arrow.clockwise", edit ? "Изменить сообщение" : "Новый вариант ответа",
@@ -411,7 +422,8 @@ final class ChatMessageCell: UITableViewCell {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        if let message, traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory {
+        if let message, traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory
+            || traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             clearBody()
             renderBody(message)
         }

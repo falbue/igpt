@@ -6,6 +6,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                                 PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
     private let session: ChatSession
     private let customTitle: String?
+    var isTemporary: Bool { history.temporary }
     private var chatTitle: String { history.temporary ? "Временный чат" : (customTitle ?? chat.summary.title) }
     private var chat: ChatRecord {
         get { session.chat }
@@ -25,6 +26,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private let composer = UITextView()
     private let placeholder = bodyLabel("Сообщение")
     private let status = bodyLabel()
+    private let speech = ChatSpeech()
+    private let stopReading = UIButton(type: .system)
+    private var recognizePhoto = false
+    var scanOnOpen = false
     private let submit = UIButton(type: .system)
     private let retry = UIButton(type: .system)
     private let reloadModels = UIButton(type: .system)
@@ -96,6 +101,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         placeholder.isAccessibilityElement = false
         placeholder.isUserInteractionEnabled = false
 
+        configure(stopReading, "Остановить чтение", action: #selector(stopSpeech))
+        stopReading.isHidden = true
+        speech.onChange = { [weak self] reading in self?.stopReading.isHidden = !reading }
+        NotificationCenter.default.addObserver(speech, selector: #selector(ChatSpeech.stop),
+                                               name: UIApplication.didEnterBackgroundNotification, object: nil)
         configure(submit, "Отправить", action: #selector(sendOrStop))
         configure(retry, "Повторить запрос", action: #selector(retryResponse))
         configure(reloadModels, "Повторить подключение", action: #selector(loadModels))
@@ -108,6 +118,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         attachmentButton.showsMenuAsPrimaryAction = true
         attachmentButton.menu = UIMenu(children: [
             UIAction(title: "Фото", image: UIImage(systemName: "photo")) { [weak self] _ in self?.pickPhoto() },
+            UIAction(title: "Текст с фото", image: UIImage(systemName: "text.viewfinder")) { [weak self] _ in
+                self?.pickPhoto(recognize: true)
+            },
             UIAction(title: "Файл", image: UIImage(systemName: "doc")) { [weak self] _ in self?.pickFile() }
         ])
         attachmentList.axis = .vertical
@@ -117,7 +130,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let row = UIStackView(arrangedSubviews: [attachmentButton, composer, submit])
         row.alignment = .bottom
         row.spacing = 8
-        let panel = UIStackView(arrangedSubviews: [status, limits, reloadModels, retry, attachmentList, estimate, row])
+        let panel = UIStackView(arrangedSubviews: [status, stopReading, limits, reloadModels, retry, attachmentList, estimate, row])
         panel.axis = .vertical
         panel.spacing = 4
         panel.translatesAutoresizingMaskIntoConstraints = false
@@ -169,6 +182,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if scanOnOpen {
+            scanOnOpen = false
+            pickPhoto(recognize: true)
+        }
         scheduleEstimate()
         if displayedDraft != session.partial {
             displayedDraft = session.partial
@@ -187,6 +204,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        speech.stop()
         estimateTask?.cancel()
         saveDraft()
     }
@@ -317,7 +335,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         })
     }
 
-    private func pickPhoto() {
+    @objc private func stopSpeech() { speech.stop() }
+
+    private func pickPhoto(recognize: Bool = false) {
+        recognizePhoto = recognize
         var config = PHPickerConfiguration()
         config.filter = .images
         config.selectionLimit = 1
@@ -339,13 +360,20 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
               let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true }) else { return }
         attachmentImport = true
         updateControls()
+        let scan = recognizePhoto
+        if scan { setStatus("Распознавание текста…") }
         let name = provider.suggestedName
         provider.loadFileRepresentation(forTypeIdentifier: type) { [weak self] url, error in
             let result = Result {
                 guard let url else { throw error ?? CocoaError(.fileReadUnknown) }
                 return try ChatAttachment.importing(url, name: name, isPhoto: true)
             }
-            Task { @MainActor in self?.completeImport(result) }
+            if scan {
+                let text = result.flatMap { photo in Result { try PhotoText.recognize(photo) } }
+                Task { @MainActor in self?.completeScan(text) }
+            } else {
+                Task { @MainActor in self?.completeImport(result) }
+            }
         }
     }
 
@@ -358,6 +386,20 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 Result { try ChatAttachment.importing(url) }
             }.value
             self?.completeImport(result)
+        }
+    }
+
+    private func completeScan(_ result: Result<String, Error>) {
+        attachmentImport = false
+        defer { updateControls() }
+        switch result {
+        case .success(let text) where !text.isEmpty:
+            composer.text = [composer.text ?? "", text].filter { !$0.isEmpty }.joined(separator: "\n")
+            draftChanged()
+            saveDraft()
+            setStatus(nil)
+        case .success: setStatus("На фото не найден текст.")
+        case .failure: setStatus("Не удалось распознать текст на фото.")
         }
     }
 
@@ -619,7 +661,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         cell.configure(message)
         let index = indexPath.row
         let action: (() -> Void)? = isDraft ? nil : { [weak self] in self?.changeMessage(at: index) }
-        cell.configureActions(versions: chat.choices(at: index), enabled: !session.generating,
+        let speak: (() -> Void)? = message.role == .assistant && !isDraft ? { [weak self] in
+            self?.speech.read(message.text)
+        } : nil
+        cell.configureActions(speak: speak, versions: chat.choices(at: index), enabled: !session.generating,
                               select: { [weak self] in self?.selectVersion($0, at: index) }, perform: action)
         return cell
     }

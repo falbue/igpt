@@ -3,14 +3,14 @@ import ImageIO
 import UniformTypeIdentifiers
 
 extension ChatAttachment {
-    static func importing(_ url: URL, name override: String? = nil, isPhoto: Bool = false) throws -> Self {
+    static func importing(_ url: URL, name override: String? = nil, isPhoto: Bool = false, typeHint: UTType? = nil) throws -> Self {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .contentTypeKey])
         guard values.isRegularFile == true, let size = values.fileSize, size > 0 else { throw ImportIssue.unreadable }
         let name = String((override ?? url.lastPathComponent).prefix(160))
-        let type = values.contentType ?? UTType(filenameExtension: url.pathExtension)
+        let type = typeHint ?? values.contentType ?? UTType(filenameExtension: url.pathExtension)
 
         let isSVG = type?.conforms(to: .svg) == true || url.pathExtension.lowercased() == "svg"
         if !isSVG && (isPhoto || type?.conforms(to: .image) == true) {

@@ -63,6 +63,9 @@ jobs:
           app=build/Payload/igpt.app
           mkdir -p build/Payload
           ditto build/Build/Products/Release-iphoneos/igpt.app "$app"
+          for extension in IGPTShare IGPTWidgets; do
+            codesign --force --sign - --entitlements "$extension.entitlements" "$app/PlugIns/$extension.appex"
+          done
           codesign --force --sign - --entitlements TrollStore.entitlements "$app"
           codesign --verify --strict "$app"
           test "$(xcrun lipo -archs "$app/igpt")" = arm64

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="porcelain" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#e6eaef"/>
+    </linearGradient>
+    <linearGradient id="ink" x2=".3" y2="1">
+      <stop stop-color="#272b32"/><stop offset="1" stop-color="#050609"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#porcelain)"/>
+  <g fill="none" stroke="url(#ink)" stroke-width="92" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M716 676C791 617 828 550 828 458C828 304 682 190 512 190C336 190 196 307 196 466C196 549 236 622 305 673L258 824C370 807 495 767 591 695C652 649 673 597 673 522V464"/>
+    <path d="M672 466C672 381 604 325 513 325C423 325 354 387 354 468C354 550 422 611 510 611C602 611 672 547 672 466Z"/>
+  </g>
+</svg>

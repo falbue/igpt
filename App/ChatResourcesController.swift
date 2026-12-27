@@ -65,7 +65,7 @@ final class ChatResourcesController: UITableViewController {
         switch section {
         case 0:
             return "С версии 0.7.0 учитываются завершённые ответы обычных чатов. Порядок чисел — вход и выход. Для ответов без данных сервера показана отдельная оценка. Остаток подписки здесь не рассчитывается."
-        case 1: return "Очистка удаляет кеш предпросмотра SVG и сетевых ответов. Чаты, черновики и настройки сохраняются."
+        case 1: return "Очистка удаляет кеш предпросмотра SVG, диаграмм Mermaid и сетевых ответов. Чаты, черновики и настройки сохраняются."
         case 2: return "Размер включает вложения, все ветки, черновики и корзину. Нажмите на чат ниже, чтобы переместить его в корзину или восстановить."
         default: return nil
         }
@@ -94,7 +94,7 @@ final class ChatResourcesController: UITableViewController {
             content.secondaryText = "≈ \(stats.estimatedInput.formatted()) / \(stats.estimatedOutput.formatted())"
         case (0, _): action("Сбросить статистику", destructive: true)
         case (1, 0):
-            content.text = "Кешировать SVG"
+            content.text = "Кешировать SVG и Mermaid"
             let toggle = UISwitch()
             toggle.isOn = ChatPreferences.cacheSVG
             toggle.addAction(UIAction { [weak toggle] _ in

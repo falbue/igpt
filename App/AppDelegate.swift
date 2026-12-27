@@ -5,6 +5,8 @@ import LocalAuthentication
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
     private let appLock = AppLock()
+    private weak var list: ChatListViewController?
+    private var pendingRoute: ChatRoute?
     private let auth = ChatGPTAuth()
     private lazy var accountNavigation: UINavigationController = {
         let navigation = UINavigationController(rootViewController: AccountViewController(auth: auth))
@@ -16,6 +18,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let chats = ChatListViewController(auth: auth) { [weak self] in self?.showAccount() }
+        list = chats
+        chats.onReady = { [weak self] in self?.openPendingRoute() }
+        appLock.onReveal = { [weak self] in self?.openPendingRoute() }
         let chatNavigation = UINavigationController(rootViewController: chats)
 
         let window = UIWindow(frame: UIScreen.main.bounds)
@@ -35,7 +40,48 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func applicationDidEnterBackground(_ application: UIApplication) { appLock.lock() }
 
-    func applicationDidBecomeActive(_ application: UIApplication) { appLock.activate() }
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        appLock.activate()
+        openPendingRoute()
+    }
+
+    func application(_ app: UIApplication, open url: URL,
+                     options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        guard let route = ChatRoute.parse(url) else { return false }
+        request(route)
+        return true
+    }
+
+    func request(_ route: ChatRoute) {
+        pendingRoute = route
+        openPendingRoute()
+    }
+
+    private func openPendingRoute() {
+        guard let route = pendingRoute, let list, let navigation = list.navigationController,
+              window?.isKeyWindow == true, UIApplication.shared.applicationState == .active,
+              list.isViewLoaded, navigation.presentedViewController == nil,
+              navigation.transitionCoordinator == nil else { return }
+        if let page = navigation.topViewController as? ChatViewController, page.isTemporary {
+            pendingRoute = nil
+            let alert = UIAlertController(title: "Закрыть временный чат?",
+                                          message: "Текущий диалог исчезнет, а генерация остановится.",
+                                          preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Остаться", style: .cancel))
+            alert.addAction(UIAlertAction(title: "Закрыть и продолжить", style: .destructive) { [weak self] _ in
+                self?.pendingRoute = route
+                navigation.popToRootViewController(animated: false)
+            })
+            page.present(alert, animated: true)
+            return
+        }
+        if navigation.topViewController !== list {
+            navigation.popToRootViewController(animated: false)
+            return
+        }
+        pendingRoute = nil
+        list.launch(route)
+    }
 
     @objc private func showAccount() {
         window?.rootViewController?.present(accountNavigation, animated: !UIAccessibility.isReduceMotionEnabled)

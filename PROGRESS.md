@@ -1,6 +1,6 @@
 # PROGRESS.md
 
-## Текущая задача — 0.7.0
+## Текущая задача — 0.8.0
 
 Все семь пунктов этапа реализованы в коде. Результаты проверок и дальнейший шаг приведены в конце файла. План следующих этапов находится в [ROADMAP.md](ROADMAP.md).
 
@@ -177,3 +177,11 @@
 - ChatHistory, ChatLibrary, ChatListViewController и ChatViewController — старая часть длинного диалога хранится страницами в том же файле. При открытии декодируется последняя часть, прежние файлы разбиваются на страницы при загрузке и переходят на новый формат при сохранении. Версии до 0.7.0 не читают старые страницы нового формата.
 - Проверены Swift parse, actionlint, git diff --check, ChatChecks, LibraryChecks и EconomyChecks. На 240 сообщениях открыты последние 48. Проверены все глубины, извлечение переписки из страниц, поиск, восстановление вариантов, оценка и серверные данные. Для повтора в Bash выполните `swiftc -swift-version 5 App/{ChatInstructions,ChatHistory,ChatLibrary,ChatResponses,ChatEconomy}.swift Tests/EconomyChecks.swift -o /tmp/igpt-economy && /tmp/igpt-economy`.
 - Следующий шаг — проверить на iPhone нагрузку при длинном ответе, переход между страницами и счётчики на реальной подписке. Linux не позволяет проверить UIKit и тепловой режим iPhone. Сборку IPA не отслеживали.
+
+## 0.8.0 — Формулы, диаграммы и интеграция с iOS
+
+- ChatFormula, ChatMathView, ChatMarkdown и ChatSVGPreview отображают формулы и диаграммы нативно. ChatMedia добавляет системную озвучку и распознавание текста с фото в черновик.
+- Расширение IGPTShare сохраняет материалы в очередь App Group до ручного импорта в текущий аккаунт. IGPTWidgets содержит три виджета. QuickChat добавляет три команды Siri. Переходы ждут разблокировки приложения и требуют подтверждения перед закрытием временного чата.
+- Обновлены четыре иконки и миниатюры, добавлены исходники SVG и скрипт экспорта. Расширения включены в проект XcodeGen и подписываются перед основным приложением.
+- В Linux прошли ChatChecks, LibraryChecks, EconomyChecks, FeatureChecks, синтаксический разбор трёх целей Swift, actionlint и git diff --check. Проверены дерево Markdown, идентификаторы расширений, группа и RGB-иконки 1024×1024. Для запуска новых тестов выполните `swiftc -swift-version 5 App/{ChatInstructions,ChatHistory,ChatFormula}.swift Shared/*.swift Tests/FeatureChecks.swift -o /tmp/igpt-features && /tmp/igpt-features`.
+- На iPhone с TrollStore остаётся проверить регистрацию виджетов и команд Siri, доступ к общей папке через «Поделиться», смену иконок, озвучку, распознавание и отрисовку. В Linux нет iOS SDK. Сборку IPA не отслеживали.
