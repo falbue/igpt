@@ -1,3 +1,4 @@
+import ActivityKit
 import SwiftUI
 import WidgetKit
 
@@ -122,5 +123,32 @@ struct IGPTWidgets: WidgetBundle {
         Compose()
         Shortcuts()
         Roles()
+        if #available(iOS 16.1, *) { GenerationWidget() }
+    }
+}
+
+@available(iOS 16.1, *)
+private struct GenerationWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: GenerationActivity.self) { context in
+            HStack(spacing: 12) {
+                Image(systemName: "bubble.left.and.text.bubble.right.fill").foregroundColor(.teal)
+                Text("igpt · Генерация ответа").font(.headline)
+                Spacer()
+                Text(context.state.started, style: .timer).monospacedDigit().frame(width: 72)
+            }.padding()
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) { Text("igpt") }
+                DynamicIslandExpandedRegion(.trailing) { Text(context.state.started, style: .timer).monospacedDigit() }
+                DynamicIslandExpandedRegion(.bottom) { Text("Генерация ответа") }
+            } compactLeading: {
+                Image(systemName: "bubble.left.fill")
+            } compactTrailing: {
+                Text(context.state.started, style: .timer).monospacedDigit().frame(width: 48)
+            } minimal: {
+                Image(systemName: "bubble.left.fill")
+            }
+        }
     }
 }

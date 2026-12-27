@@ -25,6 +25,17 @@ struct ChatMessage: Codable {
 
     // A group identifies alternative continuations starting at this message.
     var group: UUID? = nil
+    var bookmarked: Bool?
+
+    static func quotation(_ source: String) -> String {
+        source.components(separatedBy: .newlines).map { "> " + $0 }.joined(separator: "\n") + "\n\n"
+    }
+
+    var continuation: ChatMessage? {
+        guard role == .assistant, interrupted, !text.isEmpty else { return nil }
+        return ChatMessage(role: .user, text: Self.quotation(String(text.suffix(1600))) +
+            "Продолжи прерванный ответ с места остановки, не повторяя написанное.")
+    }
 
     // Keep reading history created in 0.3.0 without sending its old recordings.
     var supportedAttachments: [ChatAttachment] { (attachments ?? []).filter { $0.kind != .audio } }
@@ -98,6 +109,17 @@ struct ChatRecord: Codable {
     func choices(at index: Int) -> Versions? {
         guard messages.indices.contains(index), let key = messages[index].group else { return nil }
         return versions?[key]
+    }
+
+    func branch(through index: Int) throws -> ChatRecord {
+        var copy = self
+        copy.messages = Array(messages.prefix(index + 1))
+        try copy.expand()
+        copy.versions = nil
+        for i in copy.messages.indices { copy.messages[i].group = nil }
+        copy.summary = Summary(id: UUID(), title: "Ветка · " + summary.title, updatedAt: Date())
+        try copy.pack()
+        return copy
     }
 
     mutating func fork(at index: Int, replacingWith message: ChatMessage) {

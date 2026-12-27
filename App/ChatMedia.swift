@@ -40,7 +40,11 @@ final class ChatSpeech: NSObject, AVSpeechSynthesizerDelegate {
         stop()
         let text = spoken(Document(parsing: source)).trimmingCharacters(in: .whitespacesAndNewlines)
         let utterance = AVSpeechUtterance(string: text.isEmpty ? source : text)
-        if let language = NLLanguageRecognizer.dominantLanguage(for: utterance.speechString) {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "chat.rate") != nil { utterance.rate = defaults.float(forKey: "chat.rate") }
+        if let id = defaults.string(forKey: "chat.voice"), let voice = AVSpeechSynthesisVoice(identifier: id) {
+            utterance.voice = voice
+        } else if let language = NLLanguageRecognizer.dominantLanguage(for: utterance.speechString) {
             utterance.voice = AVSpeechSynthesisVoice(language: language.rawValue)
         }
         current = utterance

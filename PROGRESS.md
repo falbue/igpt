@@ -1,8 +1,8 @@
 # PROGRESS.md
 
-## Текущая задача — 0.8.0
+## Текущая задача — 0.9.0
 
-Все семь пунктов этапа реализованы в коде. Результаты проверок и дальнейший шаг приведены в конце файла. План следующих этапов находится в [ROADMAP.md](ROADMAP.md).
+В [ROADMAP.md](ROADMAP.md) записан согласованный план. Реализация 0.9.0 описана в конце файла. План 1.0.0 сохранён.
 
 ## Выполнено
 
@@ -185,3 +185,17 @@
 - Обновлены четыре иконки и миниатюры, добавлены исходники SVG и скрипт экспорта. Расширения включены в проект XcodeGen и подписываются перед основным приложением.
 - В Linux прошли ChatChecks, LibraryChecks, EconomyChecks, FeatureChecks, синтаксический разбор трёх целей Swift, actionlint и git diff --check. Проверены дерево Markdown, идентификаторы расширений, группа и RGB-иконки 1024×1024. Для запуска новых тестов выполните `swiftc -swift-version 5 App/{ChatInstructions,ChatHistory,ChatFormula}.swift Shared/*.swift Tests/FeatureChecks.swift -o /tmp/igpt-features && /tmp/igpt-features`.
 - На iPhone с TrollStore остаётся проверить регистрацию виджетов и команд Siri, доступ к общей папке через «Поделиться», смену иконок, озвучку, распознавание и отрисовку. В Linux нет iOS SDK. Сборку IPA не отслеживали.
+
+## Согласованный план после 0.8.0
+
+- В ROADMAP.md проверены 18 открытых задач для 0.9.0 и 25 для 1.0.0. Исследование генерации изображений перенесено в 0.9.0 без дублирования.
+- Изменена только документация. Блокеров для планирования нет. Следующий шаг — реализовать ответ на сообщение свайпом в 0.9.0.
+
+## 0.9.0 — Умный чат
+
+- ChatHistory, ChatViewController, ChatIndex и ChatMarkdown — ответ свайпом, цитаты, закладки, поиск по всем страницам выбранной ветки, независимые ветки, продолжение прерванного ответа, просмотр изображений, PDF и текстовых файлов.
+- TemplateList, ChatInstructions, ChatToolSettings и ChatMedia — роли и промпты по аккаунтам, меню по символу /, дополнительные кнопки, выбор голоса и скорости.
+- AppDelegate, GenerationStatus, GenerationActivity, ChatSession, IGPTWidgets и project.yml — быстрые действия, уведомления и Live Activities без содержимого сообщений для обычных чатов.
+- В DevKit OpenAI 0a36fef проверены StreamResponseOptions и обработчик ответа. Генерация картинок по подписке не подтверждена. Страница документации из этой среды недоступна (HTTP 403). Отдельный платный API не подключался.
+- Linux — прошли ChatChecks, LibraryChecks, EconomyChecks, FeatureChecks и SmartChatChecks, разбор ссылок Markdown, проверка синтаксиса трёх целей Swift, actionlint и git diff --check. Новые проверки запускаются через `swiftc -swift-version 5 App/{ChatInstructions,ChatHistory}.swift Tests/SmartChatChecks.swift -o /tmp/igpt-smart && /tmp/igpt-smart`.
+- Следующий шаг — проверить на iPhone под TrollStore меню цитирования, просмотр файлов, быстрые действия и получение статуса при сворачивании приложения. Linux не содержит SDK iOS. Сборку IPA не отслеживали.

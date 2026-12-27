@@ -36,6 +36,10 @@ final class ChatSession {
     private var original: ChatRecord?
     private var rejectedDraft: ChatRecord?
     var generating: Bool { task != nil }
+    #if os(iOS)
+    private var status: GenerationStatus?
+    var isVisible: (() -> Bool)?
+    #endif
     var onDelta: (() -> Void)?
     var onFinish: ((Error?, Bool) -> Void)?
 
@@ -78,6 +82,12 @@ final class ChatSession {
                 finish(error: error, stopped: false)
             }
         }
+        #if os(iOS)
+        if !history.temporary {
+            status = GenerationStatus()
+            status?.begin()
+        }
+        #endif
         auth.sessions.started(self)
     }
 
@@ -117,6 +127,10 @@ final class ChatSession {
         rejectedDraft = nil
         partial = ""
         task = nil
+        #if os(iOS)
+        status?.finish(success: !stopped && failure == nil, visible: isVisible?() ?? false)
+        status = nil
+        #endif
         auth.sessions.ended(self)
         onFinish?(failure, stopped)
     }

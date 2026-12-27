@@ -23,6 +23,24 @@ struct ChatInstructions: Codable, Equatable {
         }
     }
 
+    struct Template: Codable, Equatable, Identifiable {
+        var id = UUID()
+        var name: String
+        var body: String
+        var symbol: String
+
+        static func list(_ account: String, roles: Bool) -> [Self] {
+            let key = (roles ? "roles." : "prompts.") + account
+            guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
+            return (try? JSONDecoder().decode([Self].self, from: data)) ?? []
+        }
+
+        static func save(_ items: [Self], account: String, roles: Bool) {
+            UserDefaults.standard.set(try? JSONEncoder().encode(items), forKey: (roles ? "roles." : "prompts.") + account)
+        }
+    }
+
+    var custom: Template?
     var role: Role?
     var text = ""
     var includeGeneral = true
@@ -39,8 +57,9 @@ struct ChatInstructions: Codable, Equatable {
 
     func resolved(with local: Self?) -> String? {
         let inherit = local?.includeGeneral ?? true
-        let selected = local?.role ?? (inherit ? role : nil)
-        let parts = [selected?.prompt ?? "", inherit ? text : "", local?.text ?? ""]
+        let explicit = local?.custom?.body ?? local?.role?.prompt
+        let selected = explicit ?? (inherit ? (custom?.body ?? role?.prompt) : nil)
+        let parts = [selected ?? "", inherit ? text : "", local?.text ?? ""]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")

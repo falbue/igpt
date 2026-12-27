@@ -27,8 +27,26 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         window.rootViewController = chatNavigation
         ChatPreferences.apply(to: window)
         self.window = window
+        GenerationStatus.reset()
+        application.shortcutItems = [
+            UIApplicationShortcutItem(type: ChatRoute.new.rawValue, localizedTitle: "Новый чат", localizedSubtitle: nil,
+                                      icon: UIApplicationShortcutIcon(systemImageName: "square.and.pencil"), userInfo: nil),
+            UIApplicationShortcutItem(type: ChatRoute.temporary.rawValue, localizedTitle: "Временный чат", localizedSubtitle: nil,
+                                      icon: UIApplicationShortcutIcon(systemImageName: "clock"), userInfo: nil),
+            UIApplicationShortcutItem(type: ChatRoute.scan.rawValue, localizedTitle: "Текст с фото", localizedSubtitle: nil,
+                                      icon: UIApplicationShortcutIcon(systemImageName: "text.viewfinder"), userInfo: nil)
+        ]
+        let shortcut = options?[.shortcutItem] as? UIApplicationShortcutItem
+        if let shortcut { pendingRoute = ChatRoute(rawValue: shortcut.type) }
         appLock.launch(window)
-        return true
+        return shortcut == nil
+    }
+
+    func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        guard let route = ChatRoute(rawValue: shortcutItem.type) else { completionHandler(false); return }
+        request(route)
+        completionHandler(true)
     }
 
     func applicationDidReceiveMemoryWarning(_ application: UIApplication) {
@@ -288,9 +306,14 @@ final class AccountViewController: UIViewController {
         }
         if let current = accounts?.current {
             let group = addSection("Персонализация")
+            for roles in [true, false] {
+                addButton(roles ? "Мои роли" : "Библиотека промптов", in: group) { controller in
+                    controller.navigationController?.pushViewController(TemplateList(account: current.clientID, roles: roles), animated: true)
+                }
+            }
             let preferences = ChatInstructions.general(for: current.clientID)
             addButton("Роль и общие инструкции", in: group) { controller in
-                let editor = ChatInstructionsController(local: false, settings: preferences) { value in
+                let editor = ChatInstructionsController(account: current.clientID, local: false, settings: preferences) { value in
                     value.saveGeneral(for: current.clientID)
                     return true
                 }
@@ -298,7 +321,7 @@ final class AccountViewController: UIViewController {
                 navigation.modalPresentationStyle = .fullScreen
                 controller.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled)
             }
-            let role = preferences.role?.title ?? "Без роли"
+            let role = preferences.custom?.name ?? preferences.role?.title ?? "Без роли"
             group.addArrangedSubview(settingsDetail(role + (preferences.text.isEmpty ? "" : " · Инструкции заданы")))
         }
         if let current = accounts?.current, !models.isEmpty {
@@ -312,6 +335,10 @@ final class AccountViewController: UIViewController {
             modelGroup.addArrangedSubview(settingsDetail("Instant выбирает доступную модель Instant или модель с минимальным уровнем рассуждения."))
         }
 
+        let tools = addSection("Ввод и озвучка")
+        addButton("Панель ввода, голос и уведомления", in: tools) { controller in
+            controller.navigationController?.pushViewController(ChatToolSettings(style: .insetGrouped), animated: true)
+        }
         let economy = addSection("Экономия и память")
         let contextPolicy = ChatContext.current
         let depths = ChatContext.depths

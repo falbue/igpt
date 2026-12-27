@@ -1,6 +1,7 @@
 import UIKit
 
 final class ChatInstructionsController: UIViewController {
+    private let account: String
     private let local: Bool
     private var settings: ChatInstructions
     private let save: (ChatInstructions) -> Bool
@@ -8,7 +9,8 @@ final class ChatInstructionsController: UIViewController {
     private let input = UITextView()
     private let hint = bodyLabel()
 
-    init(local: Bool, settings: ChatInstructions, save: @escaping (ChatInstructions) -> Bool) {
+    init(account: String, local: Bool, settings: ChatInstructions, save: @escaping (ChatInstructions) -> Bool) {
+        self.account = account
         self.local = local
         self.settings = settings
         self.save = save
@@ -96,15 +98,25 @@ final class ChatInstructionsController: UIViewController {
         var roles = ChatInstructions.Role.allCases.map { Optional($0) }
         if inherit { roles.insert(nil, at: 0) }
         let current = settings.role ?? (inherit ? nil : ChatInstructions.Role.standard)
-        roleButton.configuration?.title = current?.title ?? "Роль из настроек"
-        hint.text = current?.prompt
+        roleButton.configuration?.title = settings.custom?.name ?? current?.title ?? "Роль из настроек"
+        hint.text = settings.custom?.body ?? current?.prompt
         hint.isHidden = (hint.text ?? "").isEmpty
-        roleButton.menu = UIMenu(children: roles.map { role in
-            UIAction(title: role?.title ?? "Роль из настроек", state: current == role ? .on : .off) { [weak self] _ in
+        let defaults = roles.map { role in
+            UIAction(title: role?.title ?? "Роль из настроек", state: settings.custom == nil && current == role ? .on : .off) { [weak self] _ in
+                self?.settings.custom = nil
                 self?.settings.role = role
                 self?.refreshRole()
             }
-        })
+        }
+        let custom = ChatInstructions.Template.list(account, roles: true).map { item in
+            UIAction(title: item.name, image: UIImage(systemName: item.symbol),
+                     state: settings.custom == item ? .on : .off) { [weak self] _ in
+                self?.settings.role = nil
+                self?.settings.custom = item
+                self?.refreshRole()
+            }
+        }
+        roleButton.menu = UIMenu(children: defaults + custom)
     }
 
     @objc private func close() { dismiss(animated: !UIAccessibility.isReduceMotionEnabled) }

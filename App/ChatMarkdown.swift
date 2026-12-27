@@ -77,7 +77,15 @@ enum ChatMarkdown {
         case let html as HTMLBlock:
             target.addArrangedSubview(codeView(html.rawHTML, language: nil))
         case is Paragraph:
-            target.addArrangedSubview(textView(inline(node)))
+            let links = ChatImages.links(node)
+            if links.isEmpty {
+                target.addArrangedSubview(textView(inline(node)))
+            } else {
+                let group = stack()
+                group.addArrangedSubview(textView(inline(node)))
+                for url in links.prefix(12) { group.addArrangedSubview(RemotePicture(url)) }
+                target.addArrangedSubview(group)
+            }
         case is BlockQuote:
             let quote = stack()
             appendBlocks(node, to: quote)
@@ -318,6 +326,18 @@ private final class ChatLinkTextView: UITextView, UIGestureRecognizerDelegate {
 private final class ChatLinkInteraction: NSObject, UITextViewDelegate {
     static let shared = ChatLinkInteraction()
 
+    func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
+                  suggestedActions: [UIMenuElement]) -> UIMenu? {
+        var parent: UIResponder? = textView
+        while let current = parent, !(current is ChatViewController) { parent = current.next }
+        guard let page = parent as? ChatViewController, range.length > 0 else { return nil }
+        let selection = (textView.text as NSString).substring(with: range)
+        let quote = UIAction(title: "Цитировать", image: UIImage(systemName: "text.quote")) { [weak page] _ in
+            page?.quote(selection)
+        }
+        return UIMenu(children: [quote] + suggestedActions)
+    }
+
     func textView(_ textView: UITextView, shouldInteractWith url: URL,
                   in characterRange: NSRange, interaction: UITextItemInteraction) -> Bool {
         guard let destination = ChatMarkdown.safeURL(url.absoluteString) else { return false }
@@ -374,7 +394,7 @@ final class ChatMessageCell: UITableViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { return nil }
 
-    func configureActions(speak: (() -> Void)?, versions: ChatRecord.Versions?, enabled: Bool,
+    func configureActions(menu: UIMenu?, marked: Bool, speak: (() -> Void)?, versions: ChatRecord.Versions?, enabled: Bool,
                           select: @escaping (Int) -> Void, perform: (() -> Void)?) {
         for view in actions.arrangedSubviews { view.removeFromSuperview() }
         emptyActions.isActive = versions == nil && perform == nil
@@ -399,6 +419,15 @@ final class ChatMessageCell: UITableViewCell {
             button("chevron.right", "Следующий вариант", available: enabled && position + 1 < versions.paths.count) {
                 select(position + 1)
             }
+        }
+        if let menu {
+            let item = UIButton(type: .system)
+            item.setImage(UIImage(systemName: marked ? "bookmark.fill" : "ellipsis.circle"), for: .normal)
+            item.accessibilityLabel = "Действия с сообщением"
+            item.menu = menu
+            item.showsMenuAsPrimaryAction = true
+            item.widthAnchor.constraint(equalToConstant: 40).isActive = true
+            actions.addArrangedSubview(item)
         }
         if let speak { button("speaker.wave.2", "Прочитать вслух", action: speak) }
         if let perform {

@@ -31,6 +31,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var recognizePhoto = false
     var scanOnOpen = false
     private let submit = UIButton(type: .system)
+    private let resumeButton = UIButton(type: .system)
     private let retry = UIButton(type: .system)
     private let reloadModels = UIButton(type: .system)
     private let limits = UIButton(type: .system)
@@ -40,6 +41,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                                              target: nil, action: nil)
     private let attachmentButton = UIButton(type: .system)
     private let attachmentList = UIStackView()
+    private var photoTools: [UIButton] = []
     private var attachmentImport = false
     private var attachments: [ChatAttachment] {
         get { session.draft.attachments }
@@ -69,7 +71,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         navigationItem.largeTitleDisplayMode = .never
         modelButton.accessibilityLabel = "Модель чата"
         instructionsButton.accessibilityLabel = "Роль и инструкции чата"
-        navigationItem.rightBarButtonItems = [modelButton, instructionsButton]
+        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: [
+            UIAction(title: "Найти в чате", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.showIndex(0) },
+            UIAction(title: "Закладки", image: UIImage(systemName: "bookmark")) { [weak self] _ in self?.showIndex(1) },
+            UIAction(title: "Галерея и файлы", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in self?.showIndex(2) },
+            UIAction(title: "Промпты", image: UIImage(systemName: "text.bubble")) { [weak self] _ in self?.prompts() }
+        ]))
+        more.accessibilityLabel = "Меню чата"
+        navigationItem.rightBarButtonItems = [more, modelButton, instructionsButton]
         view.backgroundColor = appBackground
         table.backgroundColor = .clear
         table.separatorStyle = .none
@@ -107,6 +116,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         NotificationCenter.default.addObserver(speech, selector: #selector(ChatSpeech.stop),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
         configure(submit, "Отправить", action: #selector(sendOrStop))
+        configure(resumeButton, "Продолжить ответ", action: #selector(continueResponse))
         configure(retry, "Повторить запрос", action: #selector(retryResponse))
         configure(reloadModels, "Повторить подключение", action: #selector(loadModels))
         configure(limits, "Лимиты в ChatGPT", action: #selector(openLimits))
@@ -127,10 +137,27 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         attachmentList.spacing = 2
         attachmentList.isHidden = true
 
-        let row = UIStackView(arrangedSubviews: [attachmentButton, composer, submit])
+        let row = UIStackView(arrangedSubviews: [attachmentButton])
+        for (index, symbol) in ChatToolSettings.symbols.enumerated() where ChatToolSettings.visible(index) {
+            let tool = UIButton(type: .system, primaryAction: UIAction { [weak self] _ in
+                switch index {
+                case 0: self?.prompts()
+                case 1: self?.pickPhoto()
+                default: self?.pickPhoto(recognize: true)
+                }
+            })
+            tool.setImage(UIImage(systemName: symbol), for: .normal)
+            tool.accessibilityLabel = ChatToolSettings.names[index]
+            tool.widthAnchor.constraint(equalToConstant: 36).isActive = true
+            tool.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            if index != 0 { photoTools.append(tool) }
+            row.addArrangedSubview(tool)
+        }
+        row.addArrangedSubview(composer)
+        row.addArrangedSubview(submit)
         row.alignment = .bottom
         row.spacing = 8
-        let panel = UIStackView(arrangedSubviews: [status, stopReading, limits, reloadModels, retry, attachmentList, estimate, row])
+        let panel = UIStackView(arrangedSubviews: [status, stopReading, limits, reloadModels, retry, resumeButton, attachmentList, estimate, row])
         panel.axis = .vertical
         panel.spacing = 4
         panel.translatesAutoresizingMaskIntoConstraints = false
@@ -174,6 +201,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         composer.text = session.draft.text
         refreshAttachmentList()
         displayedDraft = session.partial
+        session.isVisible = { [weak self] in self?.viewIfLoaded?.window != nil }
         session.onDelta = { [weak self] in self?.receive() }
         session.onFinish = { [weak self] error, stopped in self?.finishResponse(error, stopped: stopped) }
         limits.isHidden = true
@@ -279,6 +307,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     func textViewDidChange(_ textView: UITextView) {
+        if textView.text == "/" && textView.markedTextRange == nil { prompts(slash: true) }
         draftChanged()
         updateControls()
     }
@@ -298,6 +327,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         submit.accessibilityLabel = generating ? "Остановить ответ" : "Отправить"
         submit.isEnabled = generating || (available && !attachmentImport && (!typedMessage.isEmpty || !attachments.isEmpty))
         attachmentButton.isEnabled = !generating && !attachmentImport && attachments.count < ChatAttachment.maxPerMessage
+        for tool in photoTools { tool.isEnabled = attachmentButton.isEnabled }
+        resumeButton.isHidden = generating || !available || chat.messages.last?.interrupted != true
+        resumeButton.isEnabled = !attachmentImport
         instructionsButton.isEnabled = !generating
         modelButton.isEnabled = !generating && !models.isEmpty
         retry.isHidden = generating || !available || !canRetry
@@ -307,7 +339,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     @objc private func editInstructions() {
         guard !session.generating else { return }
-        let editor = ChatInstructionsController(local: true, settings: chat.instructions ?? ChatInstructions()) {
+        let editor = ChatInstructionsController(account: history.clientID, local: true, settings: chat.instructions ?? ChatInstructions()) {
             [weak self] value in
             guard let self, !self.session.generating else { return false }
             var updated = self.chat
@@ -664,7 +696,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let speak: (() -> Void)? = message.role == .assistant && !isDraft ? { [weak self] in
             self?.speech.read(message.text)
         } : nil
-        cell.configureActions(speak: speak, versions: chat.choices(at: index), enabled: !session.generating,
+        cell.configureActions(menu: isDraft ? nil : messageMenu(index), marked: message.bookmarked == true, speak: speak, versions: chat.choices(at: index), enabled: !session.generating,
                               select: { [weak self] in self?.selectVersion($0, at: index) }, perform: action)
         return cell
     }
@@ -747,5 +779,101 @@ private extension ChatViewController {
                 self?.setStatus("Не удалось загрузить предыдущие сообщения.")
             }
         }
+    }
+}
+
+extension ChatViewController {
+    func quote(_ text: String) {
+        composer.text = ChatMessage.quotation(text) + (composer.text ?? "")
+        composer.selectedRange = NSRange(location: (composer.text as NSString).length, length: 0)
+        draftChanged()
+        updateControls()
+        composer.becomeFirstResponder()
+    }
+
+    private func prompts(slash: Bool = false) {
+        let picker = TemplateList(account: history.clientID, roles: false)
+        picker.insert = { [weak self] value in
+            guard let self else { return }
+            if slash && self.composer.text == "/" { self.composer.text = "" }
+            let range = self.composer.selectedRange
+            let text = (self.composer.text ?? "") as NSString
+            if range.location != NSNotFound && NSMaxRange(range) <= text.length {
+                self.composer.text = text.replacingCharacters(in: range, with: value)
+                self.composer.selectedRange = NSRange(location: range.location + value.utf16.count, length: 0)
+            } else {
+                self.composer.text = (self.composer.text ?? "") + value
+            }
+            self.draftChanged()
+            self.updateControls()
+            self.composer.becomeFirstResponder()
+        }
+        present(UINavigationController(rootViewController: picker), animated: true)
+    }
+
+    @objc private func continueResponse() {
+        guard !session.generating, let model = activeModel, let next = chat.messages.last?.continuation else { return }
+        var copy = chat
+        copy.add(next)
+        if save(copy) { startResponse(model: model) }
+    }
+
+    func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
+        guard chat.messages.indices.contains(path.row) else { return nil }
+        let text = chat.messages[path.row].text
+        guard !text.isEmpty else { return nil }
+        let reply = UIContextualAction(style: .normal, title: "Ответить") { [weak self] _, _, done in
+            done(true)
+            self?.quote(text)
+        }
+        reply.image = UIImage(systemName: "arrowshape.turn.up.left")
+        reply.backgroundColor = view.tintColor
+        return UISwipeActionsConfiguration(actions: [reply])
+    }
+
+    private func messageMenu(_ index: Int) -> UIMenu {
+        let message = chat.messages[index]
+        let marked = message.bookmarked == true
+        let mark = UIAction(title: marked ? "Убрать закладку" : "В закладки", image: UIImage(systemName: "bookmark"),
+                            attributes: session.generating ? .disabled : []) { [weak self] _ in
+            guard let self, !self.session.generating, !self.paging, self.chat.messages.indices.contains(index),
+                  self.chat.messages[index].text == message.text else { return }
+            var copy = self.chat
+            copy.messages[index].bookmarked = marked ? nil : true
+            if self.save(copy) { self.updateMessages(follow: false) }
+        }
+        let branch = UIAction(title: isTemporary ? "Новый временный чат отсюда" : "Новый чат отсюда",
+                              image: UIImage(systemName: "arrow.triangle.branch")) { [weak self] _ in
+            guard let self, self.chat.messages.indices.contains(index), self.chat.messages[index].text == message.text else { return }
+            let snapshot = self.chat
+            Task { [weak self] in
+                do {
+                    let copy = try await Task.detached(priority: .userInitiated) { try snapshot.branch(through: index) }.value
+                    guard let self, self.navigationController?.topViewController === self else { return }
+                    try self.history.save(copy)
+                    let next = try ChatSession(chat: copy, history: self.history, auth: self.auth)
+                    let page = ChatViewController(session: next, auth: self.auth, customTitle: nil)
+                    self.navigationController?.pushViewController(page, animated: true)
+                } catch { self?.setStatus("Не удалось создать ветку.") }
+            }
+        }
+        let reply = UIAction(title: "Ответить", image: UIImage(systemName: "arrowshape.turn.up.left"),
+                             attributes: message.text.isEmpty ? .disabled : []) { [weak self] _ in self?.quote(message.text) }
+        return UIMenu(children: [reply, mark, branch])
+    }
+
+    private func showIndex(_ section: Int) {
+        guard !paging else { return }
+        let page = ChatIndex(style: .insetGrouped)
+        page.section = section
+        page.snapshot = chat
+        page.jump = { [weak self] row, pages in
+            guard let self, !self.paging else { return }
+            for older in pages.reversed() { self.session.prepend(older) }
+            self.updateMessages(follow: false)
+            guard self.chat.messages.indices.contains(row) else { return }
+            self.table.scrollToRow(at: IndexPath(row: row, section: 0), at: .middle, animated: false)
+        }
+        present(UINavigationController(rootViewController: page), animated: true)
     }
 }
