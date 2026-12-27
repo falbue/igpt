@@ -42,6 +42,52 @@ struct ChatRecord: Codable {
     var instructions: ChatInstructions?
     var messages: [ChatMessage] = []
 
+    // Encoded pages keep older attachments and messages out of the decoded tail.
+    struct Page: Codable {
+        let json: String
+        let attachmentBytes: Int
+
+        init(_ slice: ArraySlice<ChatMessage>) throws {
+            json = String(decoding: try JSONEncoder().encode(Array(slice)), as: UTF8.self)
+            attachmentBytes = slice.reduce(0) { total, message in
+                total + message.supportedAttachments.reduce(0) { $0 + $1.data.count }
+            }
+        }
+
+        func decode() throws -> [ChatMessage] {
+            try JSONDecoder().decode([ChatMessage].self, from: Data(json.utf8))
+        }
+    }
+
+    var earlier: [Page]?
+    static let pageSize = 32
+
+    mutating func pack() throws {
+        var offset = 0
+        while messages.count - offset > Self.pageSize * 2 {
+            var end = offset + Self.pageSize
+            if messages[end].role == .assistant { end += 1 }
+            let page = try Page(messages[offset..<end])
+            if earlier == nil { earlier = [] }
+            earlier?.append(page)
+            offset = end
+        }
+        if offset > 0 { messages.removeFirst(offset) }
+    }
+
+    mutating func prepend(_ page: [ChatMessage]) {
+        earlier?.removeLast()
+        if earlier?.isEmpty == true { earlier = nil }
+        messages.insert(contentsOf: page, at: 0)
+    }
+
+    mutating func expand() throws {
+        guard let earlier else { return }
+        let prefix = try earlier.flatMap { try $0.decode() }
+        messages.insert(contentsOf: prefix, at: 0)
+        self.earlier = nil
+    }
+
     struct Versions: Codable {
         var selected: Int
         // The selected continuation lives in messages. Its slot stays empty.
@@ -87,7 +133,7 @@ struct ChatRecord: Codable {
     }
 
     mutating func add(_ message: ChatMessage) {
-        if messages.isEmpty && message.role == .user {
+        if earlier == nil && messages.isEmpty && message.role == .user {
             let text = message.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             summary.title = String((text.isEmpty ? message.attachments?.first?.name ?? "Новый чат" : text).prefix(64))
         }
@@ -127,18 +173,32 @@ struct ChatHistory {
         }
         struct Entry: Decodable { let summary: ChatRecord.Summary }
         return try files.filter { $0.pathExtension == "json" }.map { file in
-            try JSONDecoder().decode(Entry.self, from: Data(contentsOf: file)).summary
+            try JSONDecoder().decode(Entry.self, from: Data(contentsOf: file, options: .mappedIfSafe)).summary
         }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     func load(_ id: UUID) throws -> ChatRecord {
-        try JSONDecoder().decode(ChatRecord.self, from: Data(contentsOf: file(for: id)))
+        var chat = try read(id)
+        try chat.expand()
+        return chat
+    }
+
+    private func read(_ id: UUID) throws -> ChatRecord {
+        try JSONDecoder().decode(ChatRecord.self, from: Data(contentsOf: file(for: id), options: .mappedIfSafe))
+    }
+
+    func recent(_ id: UUID) async throws -> ChatRecord {
+        var chat = try read(id)
+        try chat.pack()
+        return chat
     }
 
     func save(_ chat: ChatRecord) throws {
         guard !temporary else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(chat).write(to: file(for: chat.summary.id),
+        var stored = chat
+        try stored.pack()
+        try JSONEncoder().encode(stored).write(to: file(for: chat.summary.id),
                                              options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 

@@ -60,9 +60,20 @@ enum ChatPreferences {
         set { defaults.set(newValue.rawValue, forKey: "chat.textSize") }
     }
 
-    static var compactContext: Bool {
-        get { defaults.object(forKey: "chat.compactContext") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "chat.compactContext") }
+    static var heatProtection: Bool {
+        get { defaults.object(forKey: "chat.heatProtection") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "chat.heatProtection") }
+    }
+
+    static var hot: Bool {
+        guard heatProtection else { return false }
+        let state = ProcessInfo.processInfo.thermalState
+        return state == .serious || state == .critical
+    }
+
+    static var cacheSVG: Bool {
+        get { defaults.object(forKey: "chat.cacheSVG") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "chat.cacheSVG") }
     }
 
     static var followsResponse: Bool {

@@ -11,6 +11,8 @@ final class ChatSVGPreview: UIView {
         return cache
     }()
 
+    static func clearCache() { cache.removeAllObjects() }
+
     private let picture = UIImageView()
     private let source = UITextView()
     private let mode = UISegmentedControl(items: ["SVG", "Код"])
@@ -65,7 +67,7 @@ final class ChatSVGPreview: UIView {
             source.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
-        if let cached = Self.cache.object(forKey: xml as NSString) {
+        if ChatPreferences.cacheSVG, let cached = Self.cache.object(forKey: xml as NSString) {
             picture.image = cached
         } else {
             Self.queue.async { [weak self] in
@@ -74,8 +76,10 @@ final class ChatSVGPreview: UIView {
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     if let image {
-                        Self.cache.setObject(image, forKey: xml as NSString,
-                                             cost: Int(image.size.width * image.size.height) * 4)
+                        if ChatPreferences.cacheSVG && !ChatPreferences.hot {
+                            Self.cache.setObject(image, forKey: xml as NSString,
+                                                 cost: Int(image.size.width * image.size.height) * 4)
+                        }
                         self.picture.image = image
                     } else {
                         self.mode.setEnabled(false, forSegmentAt: 0)

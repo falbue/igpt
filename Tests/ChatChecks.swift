@@ -11,14 +11,15 @@ final class ChatGPTAuth {
     var requests: [[String]] = []
     var pending: [String: CheckedContinuation<String, Error>] = [:]
 
-    func stream(model: String, effort: ChatReasoningEffort?, messages: [ChatMessage], clientID: String,
-                instructions: String?, onDelta: @MainActor (String) -> Void) async throws -> String {
-        receivedInstructions.append(instructions)
-        requests.append(messages.map(\.text))
-        let prompt = messages.last!.text
+    func stream(_ request: ChatResponseRequest, clientID: String,
+                onDelta: @MainActor (String) -> Void) async throws -> ChatResult {
+        receivedInstructions.append(request.instructions)
+        requests.append(request.input.map(\.text))
+        let prompt = request.input.last!.text
         if prompt == "reject" { throw AuthIssue.permission }
         onDelta("partial")
-        return try await withCheckedThrowingContinuation { pending[prompt] = $0 }
+        let text = try await withCheckedThrowingContinuation { pending[prompt] = $0 }
+        return ChatResult(text: text, usage: nil)
     }
 }
 
@@ -29,6 +30,7 @@ struct ChatChecks {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let account = UUID().uuidString
+        defer { ChatStatistics.reset(account) }
         let history = ChatHistory(clientID: account, root: root)
         let model = try JSONDecoder().decode(ChatModel.self, from: Data(#"{"slug":"fixture"}"#.utf8))
         let auth = ChatGPTAuth()
@@ -55,7 +57,7 @@ struct ChatChecks {
         precondition(restoredSettings == local)
         for value in [combined, nil] {
             let payload = ChatResponseRequest(model: "fixture", effort: nil, messages: first.messages,
-                                              previousTurns: 0, instructions: value)
+                                              instructions: value)
             let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload)) as! [String: Any]
             precondition(json["instructions"] as? String == value)
             precondition(payload.input.map(\.text) == ["A"])

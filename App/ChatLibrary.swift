@@ -92,10 +92,16 @@ extension ChatHistory {
             }
             struct Versions: Decodable { let paths: [[Message]] }
             let messages: [Message]
+            let earlier: [ChatRecord.Page]?
             let versions: [UUID: Versions]?
         }
         let data = try Data(contentsOf: file(for: id), options: .mappedIfSafe)
         let content = try JSONDecoder().decode(Content.self, from: data)
+        for page in content.earlier ?? [] {
+            try Task.checkCancellation()
+            let messages = try JSONDecoder().decode([Content.Message].self, from: Data(page.json.utf8))
+            if messages.contains(where: { $0.matches(query) }) { return true }
+        }
         return content.messages.contains { $0.matches(query) } ||
             content.versions?.values.contains { versions in
                 versions.paths.contains { $0.contains { $0.matches(query) } }
@@ -112,5 +118,35 @@ extension ChatHistory {
             let title = library[summary.id].title ?? summary.title
             return try title.localizedStandardContains(query) || matches(summary.id, query: query)
         }
+    }
+}
+
+struct ChatStorage {
+    struct Entry {
+        let id: UUID
+        let title: String
+        let bytes: Int
+        let trashed: Bool
+    }
+
+    let entries: [Entry]
+    var trash: [Entry] { entries.filter(\.trashed) }
+    var bytes: Int { entries.reduce(0) { $0 + $1.bytes } }
+    var trashBytes: Int { trash.reduce(0) { $0 + $1.bytes } }
+}
+
+extension ChatHistory {
+    func storage() async throws -> ChatStorage {
+        let metadata = try library()
+        let entries = try list().map { chat -> ChatStorage.Entry in
+            let url = file(for: chat.id)
+            let draft = url.appendingPathExtension("draft")
+            let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            let draftBytes = (try? draft.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            let item = metadata[chat.id]
+            return ChatStorage.Entry(id: chat.id, title: item.title ?? chat.title,
+                                     bytes: bytes + draftBytes, trashed: item.location == .trash)
+        }
+        return ChatStorage(entries: entries.sorted { $0.bytes > $1.bytes })
     }
 }

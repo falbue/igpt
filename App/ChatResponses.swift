@@ -159,27 +159,12 @@ struct ChatResponseRequest: Encodable {
     let stream = true
     let store = false
 
-    init(model: String, effort: ChatReasoningEffort?, messages: [ChatMessage], previousTurns: Int? = nil,
+    init(model: String, effort: ChatReasoningEffort?, messages: [ChatMessage],
          instructions: String? = nil) {
         self.instructions = instructions
         self.model = model
         reasoning = effort.map { Reasoning(effort: $0) }
-        // Keep whole turns, including the current prompt and its attachments.
-        var start = messages.startIndex
-        if let previousTurns {
-            var remaining = previousTurns
-            for index in messages.indices.reversed() {
-                let item = messages[index]
-                guard item.role == .user, !item.interrupted,
-                      !item.text.isEmpty || !item.supportedAttachments.isEmpty else { continue }
-                if remaining == 0 {
-                    start = index
-                    break
-                }
-                remaining -= 1
-            }
-        }
-        input = messages[start...].compactMap { message in
+        input = messages.compactMap { message in
             guard !message.interrupted else { return nil }
             let attachments = message.role == .user ? message.supportedAttachments : []
             guard !message.text.isEmpty || !attachments.isEmpty else { return nil }
@@ -221,6 +206,16 @@ struct ChatResponseEvent: Decodable {
         }
         let error: Failure?
         let output: [Item]?
+        let usage: ChatUsage?
+
+        private enum CodingKeys: String, CodingKey { case error, output, usage }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            error = try? values.decode(Failure.self, forKey: .error)
+            output = try? values.decode([Item].self, forKey: .output)
+            usage = try? values.decode(ChatUsage.self, forKey: .usage)
+        }
 
         var text: String {
             (output ?? []).compactMap { item -> String? in

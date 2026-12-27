@@ -4,6 +4,7 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
     private let search = UISearchController(searchResultsController: nil)
     private var exportFolder: URL?
     private var presenter: UIViewController { search.isActive ? search : self }
+    private var opening: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var library = ChatLibrary()
     private var filter = ChatLibrary.Filter.all
@@ -174,18 +175,32 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         guard let history else { return }
-        do {
-            let id = chats[indexPath.row].id
-            guard library[id].location != .trash else {
-                confirmRestore(id)
-                return
-            }
-            let session = try auth.sessions.active(id, account: history.clientID)
-                ?? ChatSession(chat: history.load(id), history: history, auth: auth)
-            open(session)
-        } catch {
-            showError("Не удалось открыть чат.")
+        let id = chats[indexPath.row].id
+        guard library[id].location != .trash else {
+            confirmRestore(id)
+            return
         }
+        opening?.cancel()
+        if let active = auth.sessions.active(id, account: history.clientID) {
+            open(active)
+            return
+        }
+        opening = Task { [weak self] in
+            do {
+                let chat = try await history.recent(id)
+                guard let self, !Task.isCancelled, self.history?.clientID == history.clientID,
+                      self.library[id].location != .trash, self.navigationController?.topViewController === self,
+                      self.presentedViewController == nil || self.search.isActive else { return }
+                self.open(try ChatSession(chat: chat, history: history, auth: self.auth))
+            } catch {
+                if !Task.isCancelled { self?.showError("Не удалось открыть чат.") }
+            }
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        opening?.cancel()
     }
 
     @objc private func createChat() {

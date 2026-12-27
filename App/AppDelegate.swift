@@ -26,6 +26,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return true
     }
 
+    func applicationDidReceiveMemoryWarning(_ application: UIApplication) {
+        ChatSVGPreview.clearCache()
+        auth.clearNetworkCache()
+    }
+
     func applicationWillResignActive(_ application: UIApplication) { appLock.shield() }
 
     func applicationDidEnterBackground(_ application: UIApplication) { appLock.lock() }
@@ -259,12 +264,36 @@ final class AccountViewController: UIViewController {
                 ChatPreferences.setPreferredModel(options[index].1, for: current.clientID)
             }
             modelGroup.addArrangedSubview(settingsDetail("Instant выбирает доступную модель Instant или модель с минимальным уровнем рассуждения."))
-            let compact = ChatPreferences.compactContext
-            addChoice("Контекст", selection: compact ? "Экономный" : "Полный",
-                      options: [("Экономный", compact), ("Полный", !compact)], in: modelGroup) { index in
-                ChatPreferences.compactContext = index == 0
+        }
+
+        let economy = addSection("Экономия и память")
+        let contextPolicy = ChatContext.current
+        let depths = ChatContext.depths
+        let selected = contextPolicy.previousTurns ?? -1
+        func depthLabel(_ depth: Int) -> String {
+            switch depth {
+            case -1: return "Вся ветка"
+            case 0: return "Только текущий запрос"
+            default: return "Предыдущих запросов с ответами — " + String(depth)
             }
-            modelGroup.addArrangedSubview(settingsDetail("В экономном режиме отправляются текущий запрос и 6 предыдущих запросов с ответами и вложениями. Более ранняя история остаётся на устройстве."))
+        }
+        addChoice("Контекст", selection: depthLabel(selected),
+                  options: depths.map { (depthLabel($0), $0 == selected) }, in: economy) { index in
+            UserDefaults.standard.set(depths[index], forKey: "chat.depth")
+        }
+        addToggle("Сокращать старую переписку", value: contextPolicy.shorten, in: economy) {
+            UserDefaults.standard.set($0, forKey: "chat.shorten")
+        }
+        economy.addArrangedSubview(settingsDetail("В запрос попадают последние пары сообщений в пределах примерно 6 000 токенов, если включено сокращение. Текущий запрос и инструкции сохраняются целиком. Оценка для фото и PDF приблизительная."))
+        addToggle("Экономия при нагреве", value: ChatPreferences.heatProtection, in: economy) {
+            ChatPreferences.heatProtection = $0
+        }
+        economy.addArrangedSubview(settingsDetail("При сильном нагреве текст обновляется реже, а новые изображения SVG не добавляются в кеш."))
+        if let current = accounts?.current {
+            addButton("Статистика и память", in: economy) { controller in
+                let page = ChatResourcesController(account: current.clientID, auth: controller.auth)
+                controller.navigationController?.pushViewController(page, animated: !UIAccessibility.isReduceMotionEnabled)
+            }
         }
 
         let appearance = addSection("Оформление")

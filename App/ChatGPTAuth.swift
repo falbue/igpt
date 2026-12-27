@@ -86,6 +86,8 @@ final class ChatGPTAuth {
     private static let scopes = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 
     private let http = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+    func clearNetworkCache() { http.configuration.urlCache?.removeAllCachedResponses() }
+
     private var renewal: (clientID: String, task: Task<ChatGPTCredentials, Error>)?
 
     private struct TokenResponse: Decodable {
@@ -224,10 +226,8 @@ final class ChatGPTAuth {
             .filter { $0.visibility == "list" && !$0.slug.isEmpty }
     }
 
-    func stream(
-        model: String, effort: ChatReasoningEffort?, messages: [ChatMessage], clientID: String,
-        instructions: String?, onDelta: @MainActor (String) -> Void
-    ) async throws -> String {
+    func stream(_ payload: ChatResponseRequest, clientID: String,
+                onDelta: @MainActor (String) -> Void) async throws -> ChatResult {
         let credentials = try await freshCredentials(for: clientID)
         try Task.checkCancellation()
         guard allowsPlan(credentials) else { throw AuthIssue.permission }
@@ -237,20 +237,15 @@ final class ChatGPTAuth {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("Bearer " + credentials.accessToken, forHTTPHeaderField: "Authorization")
-        let context = ChatPreferences.compactContext ? 6 : nil
-        return try await Self.readResponse(request, http: http, model: model, effort: effort,
-                                           messages: messages, previousTurns: context, instructions: instructions, onDelta: onDelta)
+        return try await Self.readResponse(request, http: http, payload: payload, onDelta: onDelta)
     }
 
     nonisolated private static func readResponse(
-        _ base: URLRequest, http: URLSession, model: String, effort: ChatReasoningEffort?,
-        messages: [ChatMessage], previousTurns: Int?, instructions: String?,
+        _ base: URLRequest, http: URLSession, payload: ChatResponseRequest,
         onDelta: @MainActor (String) -> Void
-    ) async throws -> String {
+    ) async throws -> ChatResult {
         var request = base
-        request.httpBody = try JSONEncoder().encode(ChatResponseRequest(
-            model: model, effort: effort, messages: messages, previousTurns: previousTurns, instructions: instructions
-        ))
+        request.httpBody = try JSONEncoder().encode(payload)
         try Task.checkCancellation()
 
         do {
@@ -296,7 +291,7 @@ final class ChatGPTAuth {
                     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                         throw ChatResponseIssue.empty
                     }
-                    return text
+                    return ChatResult(text: text, usage: event.response?.usage)
                 case "error", "response.failed":
                     throw ChatServiceFailure(issue: ChatResponseIssue.decode(code: event.failureCode),
                                              requestID: requestID, status: status)

@@ -12,6 +12,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         set { session.chat = newValue }
     }
     private var history: ChatHistory { session.history }
+    private let earlierButton = UIButton(type: .system)
+    private let estimate = bodyLabel()
+    private var historyEstimate: ChatEstimate?
+    private var estimateTask: Task<Void, Never>?
+    private var paging = false
     private let jump = UIButton(type: .system)
     private var draftSave: Task<Void, Never>?
     private var draftDirty = false
@@ -69,6 +74,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         table.register(ChatMessageCell.self, forCellReuseIdentifier: "message")
         table.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(table)
+        earlierButton.addTarget(self, action: #selector(loadEarlier), for: .touchUpInside)
+        updateHeader()
+        estimate.font = .preferredFont(forTextStyle: .caption1)
+        estimate.textColor = .secondaryLabel
+        estimate.textAlignment = .center
+        estimate.isHidden = true
+        NotificationCenter.default.addObserver(self, selector: #selector(thermalChanged),
+                                               name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
 
         composer.font = ChatPreferences.bodyFont()
         composer.adjustsFontForContentSizeCategory = true
@@ -104,7 +117,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let row = UIStackView(arrangedSubviews: [attachmentButton, composer, submit])
         row.alignment = .bottom
         row.spacing = 8
-        let panel = UIStackView(arrangedSubviews: [status, limits, reloadModels, retry, attachmentList, row])
+        let panel = UIStackView(arrangedSubviews: [status, limits, reloadModels, retry, attachmentList, estimate, row])
         panel.axis = .vertical
         panel.spacing = 4
         panel.translatesAutoresizingMaskIntoConstraints = false
@@ -156,6 +169,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        scheduleEstimate()
         if displayedDraft != session.partial {
             displayedDraft = session.partial
             updateMessages(follow: !didScrollInitially || (nearBottom && ChatPreferences.followsResponse))
@@ -173,6 +187,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        estimateTask?.cancel()
         saveDraft()
     }
 
@@ -255,6 +270,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     private func updateControls() {
+        scheduleEstimate()
         let generating = session.generating
         let available = activeModel != nil
         submit.setTitle(nil, for: .normal)
@@ -351,7 +367,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         switch result {
         case let .success(attachment):
             let existing = chat.messages.flatMap(\.supportedAttachments) + attachments
-            let total = existing.reduce(attachment.data.count) { $0 + $1.data.count }
+            let prefixBytes = chat.earlier?.reduce(0) { $0 + $1.attachmentBytes } ?? 0
+            let total = existing.reduce(attachment.data.count + prefixBytes) { $0 + $1.data.count }
             guard attachments.count < ChatAttachment.maxPerMessage, total <= ChatAttachment.maxConversationBytes else {
                 setStatus("Достигнут лимит вложений. Удалите вложение из черновика или создайте новый чат.")
                 return
@@ -441,6 +458,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     private func finishResponse(_ error: Error?, stopped: Bool) {
+        historyEstimate = nil
         pendingRender?.cancel()
         pendingRender = nil
         let follow = nearBottom
@@ -460,7 +478,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private func receive() {
         guard pendingRender == nil else { return }
         guard viewIfLoaded?.window != nil else { return }
-        let interval = ProcessInfo.processInfo.isLowPowerModeEnabled || displayedDraft.utf8.count > 4000 ? 0.5 : 0.25
+        let slow = ProcessInfo.processInfo.isLowPowerModeEnabled || displayedDraft.utf8.count > 4000
+        let interval = ChatPreferences.hot ? 1.0 : (slow ? 0.5 : 0.25)
         let delay = interval - (ProcessInfo.processInfo.systemUptime - lastRender)
         if delay <= 0 {
             renderDraft()
@@ -503,6 +522,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private func save(_ updated: ChatRecord) -> Bool {
         do {
             try history.save(updated)
+            historyEstimate = nil
             chat = updated
             title = chatTitle
             return true
@@ -579,6 +599,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     private func updateMessages(follow: Bool) {
+        updateHeader()
         table.reloadData()
         let count = chat.messages.count + (displayedDraft.isEmpty ? 0 : 1)
         if follow, count > 0, view.window != nil {
@@ -601,5 +622,85 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         cell.configureActions(versions: chat.choices(at: index), enabled: !session.generating,
                               select: { [weak self] in self?.selectVersion($0, at: index) }, perform: action)
         return cell
+    }
+}
+
+private extension ChatViewController {
+    @objc func thermalChanged() {
+        if ChatPreferences.hot { ChatSVGPreview.clearCache() }
+        scheduleEstimate()
+    }
+
+    func scheduleEstimate() {
+        estimateTask?.cancel()
+        let hot = ChatPreferences.hot
+        let text = typedMessage
+        let files = attachments
+        guard !session.generating, !text.isEmpty || !files.isEmpty else {
+            estimate.text = hot ? "Экономия при нагреве" : nil
+            estimate.isHidden = !hot
+            return
+        }
+        let context = ChatContext.current
+        let snapshot = chat
+        let account = history.clientID
+        estimateTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: hot ? 700_000_000 : 300_000_000)
+                let draft = ChatMessage(role: .user, text: text, attachments: files)
+                if self?.historyEstimate == nil {
+                    let instructions = ChatInstructions.general(for: account).resolved(with: snapshot.instructions)
+                    let request = try await context.request(chat: snapshot, model: "", effort: nil,
+                                                            instructions: instructions, draft: draft)
+                    try Task.checkCancellation()
+                    self?.historyEstimate = ChatEstimate(request, excludingDraft: true)
+                }
+                guard let base = self?.historyEstimate else { return }
+                let result = ChatEstimate(history: base, draft: draft)
+                let media = result.hasMedia ? " · фото/PDF условно" : ""
+                let mode = hot ? " · экономия при нагреве" : ""
+                self?.estimate.text = "≈ \(result.tokens.formatted()) токенов на входе" + media + mode
+                self?.estimate.isHidden = false
+            } catch {
+                if !Task.isCancelled { self?.estimate.isHidden = true }
+            }
+        }
+    }
+
+    func updateHeader() {
+        guard chat.earlier?.isEmpty == false else {
+            table.tableHeaderView = nil
+            return
+        }
+        earlierButton.frame = CGRect(x: 0, y: 0, width: table.bounds.width, height: 48)
+        earlierButton.setTitle(paging ? "Загрузка…" : "Загрузить предыдущие сообщения", for: .normal)
+        earlierButton.isEnabled = !paging
+        if table.tableHeaderView == nil { table.tableHeaderView = earlierButton }
+    }
+
+    @objc func loadEarlier() {
+        guard !paging, let page = chat.earlier?.last else { return }
+        paging = true
+        updateHeader()
+        Task { [weak self] in
+            do {
+                let older = try await Task.detached(priority: .userInitiated) { try page.decode() }.value
+                guard let self else { return }
+                self.paging = false
+                guard self.chat.earlier?.last?.json == page.json else { self.updateHeader(); return }
+                let index = IndexPath(row: 0, section: 0)
+                let inset = self.table.rectForRow(at: index).minY - self.table.contentOffset.y
+                self.session.prepend(older)
+                self.updateMessages(follow: false)
+                self.table.layoutIfNeeded()
+                let anchor = IndexPath(row: older.count, section: 0)
+                self.table.scrollToRow(at: anchor, at: .top, animated: false)
+                self.table.contentOffset.y -= inset
+            } catch {
+                self?.paging = false
+                self?.updateHeader()
+                self?.setStatus("Не удалось загрузить предыдущие сообщения.")
+            }
+        }
     }
 }

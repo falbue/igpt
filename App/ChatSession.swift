@@ -53,20 +53,25 @@ final class ChatSession {
             chat.messages.removeSubrange(index...)
         }
         rejectedDraft = previous
-        let messages = chat.messages
+        let snapshot = chat
+        let context = ChatContext.current
         let instructions = ChatInstructions.general(for: history.clientID).resolved(with: chat.instructions)
         task = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             do {
-                let text = try await auth.stream(model: model.slug, effort: model.efforts.first,
-                                                 messages: messages, clientID: history.clientID,
-                                                 instructions: instructions) { [weak self] delta in
+                let request = try await context.request(chat: snapshot, model: model.slug,
+                                                        effort: model.efforts.first, instructions: instructions)
+                try Task.checkCancellation()
+                let result = try await auth.stream(request, clientID: history.clientID) { [weak self] delta in
                     guard let self, !Task.isCancelled else { return }
                     self.partial.append(delta)
                     self.onDelta?()
                 }
                 guard !Task.isCancelled else { return }
-                partial = text
+                partial = result.text
+                if !history.temporary {
+                    ChatStatistics.record(result, request: request, account: history.clientID)
+                }
                 finish(error: nil, stopped: false)
             } catch {
                 guard !Task.isCancelled else { return }
@@ -74,6 +79,12 @@ final class ChatSession {
             }
         }
         auth.sessions.started(self)
+    }
+
+    func prepend(_ messages: [ChatMessage]) {
+        chat.prepend(messages)
+        original?.prepend(messages)
+        rejectedDraft?.prepend(messages)
     }
 
     func stop() {
