@@ -153,12 +153,15 @@ struct ChatResponseRequest: Encodable {
     }
 
     let model: String
+    let instructions: String?
     let reasoning: Reasoning?
     let input: [Message]
     let stream = true
     let store = false
 
-    init(model: String, effort: ChatReasoningEffort?, messages: [ChatMessage], previousTurns: Int? = nil) {
+    init(model: String, effort: ChatReasoningEffort?, messages: [ChatMessage], previousTurns: Int? = nil,
+         instructions: String? = nil) {
+        self.instructions = instructions
         self.model = model
         reasoning = effort.map { Reasoning(effort: $0) }
         // Keep whole turns, including the current prompt and its attachments.

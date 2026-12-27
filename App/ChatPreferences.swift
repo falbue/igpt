@@ -78,8 +78,69 @@ enum ChatPreferences {
         defaults.set(slug, forKey: "chat.model." + account)
     }
 
-    static func bodyFont() -> UIFont {
-        .preferredFont(forTextStyle: textSize == .large ? .title3 : .body)
+    enum Typeface: String, CaseIterable {
+        case system = "Системный", rounded = "Округлый", serif = "С засечками", mono = "Моноширинный"
+
+        var design: UIFontDescriptor.SystemDesign {
+            switch self {
+            case .system: return .default
+            case .rounded: return .rounded
+            case .serif: return .serif
+            case .mono: return .monospaced
+            }
+        }
+    }
+
+    enum Width: String, CaseIterable {
+        case compact = "Узкие", normal = "Стандартные", wide = "Широкие"
+        var fraction: CGFloat {
+            switch self {
+            case .compact: return 0.66
+            case .normal: return 0.82
+            case .wide: return 0.95
+            }
+        }
+    }
+
+    enum Shape: String, CaseIterable {
+        case square = "Прямые", normal = "Мягкие", round = "Округлые"
+        var radius: CGFloat {
+            switch self {
+            case .square: return 4
+            case .normal: return 16
+            case .round: return 26
+            }
+        }
+    }
+
+    static var typeface: Typeface {
+        get { defaults.string(forKey: "chat.font").flatMap(Typeface.init(rawValue:)) ?? .system }
+        set { defaults.set(newValue.rawValue, forKey: "chat.font") }
+    }
+
+    static var width: Width {
+        get { defaults.string(forKey: "chat.width").flatMap(Width.init(rawValue:)) ?? .normal }
+        set { defaults.set(newValue.rawValue, forKey: "chat.width") }
+    }
+
+    static var shape: Shape {
+        get { defaults.string(forKey: "chat.shape").flatMap(Shape.init(rawValue:)) ?? .normal }
+        set { defaults.set(newValue.rawValue, forKey: "chat.shape") }
+    }
+
+    static var haptics: Bool {
+        get { defaults.object(forKey: "chat.haptics") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "chat.haptics") }
+    }
+
+    @MainActor static func feedback() {
+        if haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    }
+
+    static func bodyFont(style: UIFont.TextStyle? = nil) -> UIFont {
+        let font = UIFont.preferredFont(forTextStyle: style ?? (textSize == .large ? .title3 : .body))
+        guard let descriptor = font.fontDescriptor.withDesign(typeface.design) else { return font }
+        return UIFont(descriptor: descriptor, size: 0)
     }
 
     @MainActor static func apply(to window: UIWindow?) {

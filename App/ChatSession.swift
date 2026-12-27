@@ -54,11 +54,13 @@ final class ChatSession {
         }
         rejectedDraft = previous
         let messages = chat.messages
+        let instructions = ChatInstructions.general(for: history.clientID).resolved(with: chat.instructions)
         task = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             do {
                 let text = try await auth.stream(model: model.slug, effort: model.efforts.first,
-                                                 messages: messages, clientID: history.clientID) { [weak self] delta in
+                                                 messages: messages, clientID: history.clientID,
+                                                 instructions: instructions) { [weak self] delta in
                     guard let self, !Task.isCancelled else { return }
                     self.partial.append(delta)
                     self.onDelta?()

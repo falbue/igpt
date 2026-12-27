@@ -1,8 +1,8 @@
 # PROGRESS.md
 
-## Текущая задача — 0.5.0
+## Текущая задача — 0.6.0
 
-Все семь пунктов этапа реализованы в коде. Результаты проверок и дальнейший шаг приведены в конце файла. План следующих этапов находится в [ROADMAP.md](ROADMAP.md).
+Все восемь пунктов этапа реализованы в коде. Результаты проверок и дальнейший шаг приведены в конце файла. План следующих этапов находится в [ROADMAP.md](ROADMAP.md).
 
 ## Выполнено
 
@@ -146,14 +146,14 @@
 - ChatSession, ChatGPTAuth, AppDelegate и ChatListViewController удерживают запросы отдельно от экранов чатов. Возврат к активному диалогу подключает экран к текущему ответу. При выходе из аккаунта запросы останавливаются.
 - ChatHistory, ChatViewController и ChatEditController сохраняют черновики с вложениями, правки и варианты ответов с продолжением каждой ветки. В запрос попадают только сообщения выбранной ветки. Добавлена кнопка перехода вниз.
 - ChatCode и ChatMarkdown добавляют базовую подсветку и копирование блоков кода. ChatSVGPreview открывает изображение на весь экран с масштабированием и экспортом PNG в «Файлы».
-- На Linux прошли Swift parse, actionlint, git diff --check и проверки Tests/ChatChecks.swift с имитацией потока. Проверены независимые запросы, повторное подключение, остановка, отложенный результат, ветки, старый формат истории, черновики, вложения, содержимое запроса и подсветка. Для повтора выполните из корня проекта в Bash `swiftc -swift-version 5 App/{ChatHistory,ChatResponses,ChatSession,ChatCode}.swift Tests/ChatChecks.swift -o /tmp/igpt-checks && /tmp/igpt-checks`.
+- На Linux прошли Swift parse, actionlint, git diff --check и проверки Tests/ChatChecks.swift с имитацией потока. Проверены независимые запросы, повторное подключение, остановка, отложенный результат, ветки, старый формат истории, черновики, вложения, содержимое запроса и подсветка. Для повтора выполните из корня проекта в Bash `swiftc -swift-version 5 App/{ChatInstructions,ChatHistory,ChatResponses,ChatSession,ChatCode}.swift Tests/ChatChecks.swift -o /tmp/igpt-checks && /tmp/igpt-checks`.
 - Следующий шаг — проверить на iPhone переходы между чатами с реальной генерацией, кнопки сообщений, восстановление черновика после перезапуска, масштабирование и сохранение PNG. UIKit на Linux недоступен. Сборку IPA не отслеживали.
 
 ## 0.5.0 — Управление чатами
 
 - ChatLibrary, ChatHistory и ChatListViewController — поиск в сохранённых ветках и именах файлов вне главного потока, папки, избранное, закрепление, переименование, архив, восстановление из корзины и подтверждение удаления. Настройки списка хранятся отдельно для каждого аккаунта, чтобы завершившийся поток ответа не перезаписал их.
 - ChatExport — экспорт сохранённой ветки в Markdown, TXT и многостраничный PDF через системный выбор папки. ChatViewController и ChatHistory — временный чат не записывает историю и черновики, генерация прекращается при выходе из диалога.
-- Linux — прошли Swift parse, actionlint, git diff --check, Tests/ChatChecks.swift и Tests/LibraryChecks.swift. Для второй проверки выполните в Bash `swiftc -swift-version 5 App/{ChatHistory,ChatLibrary,ChatExport}.swift Tests/LibraryChecks.swift -o /tmp/igpt-library && /tmp/igpt-library`. Проверены сохранение метаданных, изоляция аккаунтов, фильтры, поиск, восстановление и удаление, временный поток без записи файлов и текст экспорта.
+- Linux — прошли Swift parse, actionlint, git diff --check, Tests/ChatChecks.swift и Tests/LibraryChecks.swift. Для второй проверки выполните в Bash `swiftc -swift-version 5 App/{ChatInstructions,ChatHistory,ChatLibrary,ChatExport}.swift Tests/LibraryChecks.swift -o /tmp/igpt-library && /tmp/igpt-library`. Проверены сохранение метаданных, изоляция аккаунтов, фильтры, поиск, восстановление и удаление, временный поток без записи файлов и текст экспорта.
 - Следующий шаг — проверить на iPhone поиск, свайпы, выход из временного чата и сохранение длинного PDF с кириллицей. UIKit и Core Text недоступны на Linux. Сборку IPA не отслеживали.
 
 ### Повторная проверка Codex Cloud
@@ -161,3 +161,11 @@
 - [Нативный клиент OpenAI](https://github.com/openai/codex/blob/56706f727ecafdd39961fd98bf3c2bc76be74763/codex-rs/cloud-client/README.md) поддерживает ThreadService по gRPC. [Подключение в Codex](https://github.com/openai/codex/blob/56706f727ecafdd39961fd98bf3c2bc76be74763/codex-rs/app-server-client/src/cloud_backend/auth.rs) обозначено как внутреннее превью. Оно получает токен и идентификатор выбранного аккаунта из сессии Codex.
 - [Режимы авторизации](https://github.com/openai/codex/blob/56706f727ecafdd39961fd98bf3c2bc76be74763/codex-rs/protocol/src/auth.rs) включают персональный токен. Поддерживаемую выдачу такого токена для igpt и его права на Cloud подтвердить не удалось. [Официальный DevKit](https://github.com/openai/sign-in-with-chatgpt-devkit/blob/0a36fefeb913055c8c7a1a29b63d82b96b2e841a/packages/local/src/oauth.ts) запрашивает доступ для api.openai.com/v1. Подтверждения доступа к Codex Cloud по этой авторизации в исходниках нет.
 - Прямой доступ к сайтам документации заблокирован прокси среды. Проверены открытые репозитории OpenAI, реальный вход в Cloud из igpt не проверялся. Вкладка не возвращалась. Условие для следующей попытки — подтверждённая регистрация стороннего клиента с разрешением на облачные задачи.
+
+## 0.6.0 — Персонализация
+
+- ChatInstructions, ChatInstructionsController, ChatHistory, ChatSession, ChatGPTAuth и ChatResponses — общие инструкции для аккаунта, отдельные настройки чата и роли. Поле instructions включается только при наличии указаний. Прежняя история читается без миграции.
+- AppDelegate, ChatPreferences, ChatMarkdown и ChatViewController — предпросмотр оформления, шрифты, ширина и форма собственных сообщений, выключатель тактильной отдачи. В Assets.xcassets добавлены три альтернативные иконки с образцами, в project.yml включена их сборка.
+- AppLock и AppDelegate — при включённой защите чаты закрываются непрозрачным окном. После запуска или возврата из фона вход требует системного подтверждения через LocalAuthentication. Доступен резервный ввод кода iPhone.
+- Проверки Linux — синтаксис Swift, actionlint, git diff --check, Tests/ChatChecks.swift и Tests/LibraryChecks.swift. Проверены роли, изоляция аккаунтов, наследование, повтор запроса, формат JSON, прежняя история и соответствие четырёх комплектов RGB-иконок настройкам XcodeGen.
+- Следующий шаг — проверить на iPhone отмену и повтор Face ID при запуске и после сворачивания, смену иконок через TrollStore, отдачу и предпросмотр. Реальный запрос к подписке, UIKit и биометрия в Linux не проверялись. Сборку IPA не отслеживали.

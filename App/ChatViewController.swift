@@ -24,6 +24,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private let retry = UIButton(type: .system)
     private let reloadModels = UIButton(type: .system)
     private let limits = UIButton(type: .system)
+    private lazy var instructionsButton = UIBarButtonItem(image: UIImage(systemName: "person.text.rectangle"),
+                                                           style: .plain, target: self, action: #selector(editInstructions))
     private let modelButton = UIBarButtonItem(image: UIImage(systemName: "slider.horizontal.3"), style: .plain,
                                              target: nil, action: nil)
     private let attachmentButton = UIButton(type: .system)
@@ -56,7 +58,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         title = chatTitle
         navigationItem.largeTitleDisplayMode = .never
         modelButton.accessibilityLabel = "Модель чата"
-        navigationItem.rightBarButtonItem = modelButton
+        instructionsButton.accessibilityLabel = "Роль и инструкции чата"
+        navigationItem.rightBarButtonItems = [modelButton, instructionsButton]
         view.backgroundColor = appBackground
         table.backgroundColor = .clear
         table.separatorStyle = .none
@@ -261,10 +264,25 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         submit.accessibilityLabel = generating ? "Остановить ответ" : "Отправить"
         submit.isEnabled = generating || (available && !attachmentImport && (!typedMessage.isEmpty || !attachments.isEmpty))
         attachmentButton.isEnabled = !generating && !attachmentImport && attachments.count < ChatAttachment.maxPerMessage
+        instructionsButton.isEnabled = !generating
         modelButton.isEnabled = !generating && !models.isEmpty
         retry.isHidden = generating || !available || !canRetry
         reloadModels.isHidden = available || catalogTask != nil
         placeholder.isHidden = !(composer.text ?? "").isEmpty
+    }
+
+    @objc private func editInstructions() {
+        guard !session.generating else { return }
+        let editor = ChatInstructionsController(local: true, settings: chat.instructions ?? ChatInstructions()) {
+            [weak self] value in
+            guard let self, !self.session.generating else { return false }
+            var updated = self.chat
+            updated.instructions = value == ChatInstructions() ? nil : value
+            return self.save(updated)
+        }
+        let navigation = UINavigationController(rootViewController: editor)
+        navigation.modalPresentationStyle = .fullScreen
+        present(navigation, animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
     private func updateModelMenu() {
@@ -376,6 +394,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     @objc private func sendOrStop() {
         if session.generating {
+            ChatPreferences.feedback()
             session.stop()
             return
         }
@@ -412,6 +431,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     private func startResponse(model: ChatModel, replacing index: Int? = nil, previous: ChatRecord? = nil) {
+        ChatPreferences.feedback()
         setStatus("Ожидание ответа…")
         displayedDraft = ""
         lastRender = 0
@@ -509,6 +529,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard !session.generating, chat.messages.indices.contains(index) else { return }
         var updated = chat
         updated.select(number, at: index)
+        ChatPreferences.feedback()
         guard save(updated) else { return }
         setStatus(nil)
         updateControls()

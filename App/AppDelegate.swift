@@ -1,8 +1,10 @@
 import UIKit
+import LocalAuthentication
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
+    private let appLock = AppLock()
     private let auth = ChatGPTAuth()
     private lazy var accountNavigation: UINavigationController = {
         let navigation = UINavigationController(rootViewController: AccountViewController(auth: auth))
@@ -19,10 +21,16 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = chatNavigation
         ChatPreferences.apply(to: window)
-        window.makeKeyAndVisible()
         self.window = window
+        appLock.launch(window)
         return true
     }
+
+    func applicationWillResignActive(_ application: UIApplication) { appLock.shield() }
+
+    func applicationDidEnterBackground(_ application: UIApplication) { appLock.lock() }
+
+    func applicationDidBecomeActive(_ application: UIApplication) { appLock.activate() }
 
     @objc private func showAccount() {
         window?.rootViewController?.present(accountNavigation, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -128,7 +136,7 @@ final class AccountViewController: UIViewController {
     }
 
     private func verifyPlan(for credentials: ChatGPTCredentials) async throws {
-        guard auth.allowsPlan(credentials), !isPlanConfirmed(for: credentials) else { return }
+        guard auth.allowsPlan(credentials), models.isEmpty || !isPlanConfirmed(for: credentials) else { return }
         models = try await auth.models(for: credentials)
         confirmedPlan = (credentials.clientID, credentials.expiresAt)
     }
@@ -227,6 +235,21 @@ final class AccountViewController: UIViewController {
         } else if statusMessage != nil {
             addButton("Повторить", in: account) { $0.restore() }
         }
+        if let current = accounts?.current {
+            let group = addSection("Персонализация")
+            let preferences = ChatInstructions.general(for: current.clientID)
+            addButton("Роль и общие инструкции", in: group) { controller in
+                let editor = ChatInstructionsController(local: false, settings: preferences) { value in
+                    value.saveGeneral(for: current.clientID)
+                    return true
+                }
+                let navigation = UINavigationController(rootViewController: editor)
+                navigation.modalPresentationStyle = .fullScreen
+                controller.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled)
+            }
+            let role = preferences.role?.title ?? "Без роли"
+            group.addArrangedSubview(settingsDetail(role + (preferences.text.isEmpty ? "" : " · Инструкции заданы")))
+        }
         if let current = accounts?.current, !models.isEmpty {
             let modelGroup = addSection("Чат")
             let selected = ChatPreferences.preferredModel(for: current.clientID)
@@ -257,17 +280,39 @@ final class AccountViewController: UIViewController {
                   options: textSizes.map { ($0.rawValue, $0 == ChatPreferences.textSize) }, in: appearance) { index in
             ChatPreferences.textSize = textSizes[index]
         }
-        let follow = UISwitch()
-        follow.isOn = ChatPreferences.followsResponse
-        follow.accessibilityLabel = "Автопрокрутка ответа"
-        follow.addAction(UIAction { [weak follow] _ in
-            if let follow { ChatPreferences.followsResponse = follow.isOn }
-        }, for: .valueChanged)
-        let toggle = UIStackView(arrangedSubviews: [bodyLabel("Автопрокрутка ответа"), follow])
-        toggle.alignment = .center
-        toggle.spacing = 12
-        follow.setContentHuggingPriority(.required, for: .horizontal)
-        appearance.addArrangedSubview(toggle)
+        let fonts = ChatPreferences.Typeface.allCases
+        addChoice("Шрифт", selection: ChatPreferences.typeface.rawValue,
+                  options: fonts.map { ($0.rawValue, $0 == ChatPreferences.typeface) }, in: appearance) {
+            ChatPreferences.typeface = fonts[$0]
+        }
+        let widths = ChatPreferences.Width.allCases
+        addChoice("Мои сообщения", selection: ChatPreferences.width.rawValue,
+                  options: widths.map { ($0.rawValue, $0 == ChatPreferences.width) }, in: appearance) {
+            ChatPreferences.width = widths[$0]
+        }
+        let shapes = ChatPreferences.Shape.allCases
+        addChoice("Углы сообщений", selection: ChatPreferences.shape.rawValue,
+                  options: shapes.map { ($0.rawValue, $0 == ChatPreferences.shape) }, in: appearance) {
+            ChatPreferences.shape = shapes[$0]
+        }
+        addPreview(to: appearance)
+        addIcons()
+        let controls = addSection("Управление")
+        addToggle("Автопрокрутка ответа", value: ChatPreferences.followsResponse, in: controls) {
+            ChatPreferences.followsResponse = $0
+        }
+        addToggle("Тактильная отдача", value: ChatPreferences.haptics, in: controls) {
+            ChatPreferences.haptics = $0
+            ChatPreferences.feedback()
+        }
+        let privacy = addSection("Конфиденциальность")
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        let method = context.biometryType == .touchID ? "Touch ID" : "Face ID"
+        addButton((AppLock.enabled ? "Выключить " : "Включить ") + method, in: privacy) { controller in
+            controller.changeLock()
+        }
+        privacy.addArrangedSubview(settingsDetail("Защита при запуске и возврате в приложение. Для разблокировки также доступен код iPhone."))
         if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
             addSection("О приложении").addArrangedSubview(settingsDetail("igpt \(version) · сборка \(build)"))
@@ -284,6 +329,7 @@ final class AccountViewController: UIViewController {
                 let button = UIButton(type: .custom, primaryAction: UIAction { [weak self] _ in
                     guard let self else { return }
                     ChatPreferences.accent = accent
+                    ChatPreferences.feedback()
                     ChatPreferences.apply(to: self.view.window)
                     self.render()
                     UIAccessibility.post(notification: .announcement, argument: "Выбран цвет: \(accent.rawValue)")
@@ -338,6 +384,7 @@ final class AccountViewController: UIViewController {
             UIAction(title: item.0, state: item.1 ? .on : .off) { [weak self] _ in
                 guard let self else { return }
                 onSelect(index)
+                ChatPreferences.feedback()
                 ChatPreferences.apply(to: self.view.window)
                 self.render()
             }
@@ -388,5 +435,110 @@ final class AccountViewController: UIViewController {
 
     @objc private func close() {
         dismiss(animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+}
+
+private extension AccountViewController {
+    func addToggle(_ title: String, value: Bool, in section: UIStackView, changed: @escaping (Bool) -> Void) {
+        let control = UISwitch()
+        control.isOn = value
+        control.accessibilityLabel = title
+        control.addAction(UIAction { [weak control] _ in
+            if let control { changed(control.isOn) }
+        }, for: .valueChanged)
+        let row = UIStackView(arrangedSubviews: [bodyLabel(title), control])
+        row.alignment = .center
+        row.spacing = 12
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        section.addArrangedSubview(row)
+    }
+
+    func changeLock() {
+        let enable = !AppLock.enabled
+        Task {
+            do {
+                try await AppLock.configure(enabled: enable)
+                render()
+            } catch {
+                guard view.window != nil else { return }
+                let alert = UIAlertController(title: "Настройки защиты не изменены",
+                                              message: error.localizedDescription, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
+                present(alert, animated: true)
+            }
+        }
+    }
+
+    func addPreview(to section: UIStackView) {
+        let sample = bodyLabel("Как выглядит моё сообщение?")
+        sample.font = ChatPreferences.bodyFont()
+        let bubble = UIStackView(arrangedSubviews: [sample])
+        bubble.backgroundColor = .tertiarySystemFill
+        bubble.layer.cornerRadius = ChatPreferences.shape.radius
+        bubble.layer.cornerCurve = .continuous
+        bubble.isLayoutMarginsRelativeArrangement = true
+        bubble.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)
+        let row = UIStackView(arrangedSubviews: [UIView(), bubble])
+        bubble.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: ChatPreferences.width.fraction).isActive = true
+        section.addArrangedSubview(row)
+    }
+
+    func addIcons() {
+        let section = addSection("Иконка приложения")
+        guard UIApplication.shared.supportsAlternateIcons else {
+            section.addArrangedSubview(settingsDetail("Смена иконки недоступна на этом устройстве."))
+            return
+        }
+        let icons: [(String?, String)] = [(nil, "Основная"), ("Lagoon", "Лагуна"),
+                                         ("Iris", "Ирис"), ("Night", "Ночь")]
+        let row = UIStackView()
+        row.distribution = .fillEqually
+        for (name, label) in icons {
+            let selected = UIApplication.shared.alternateIconName == name
+            let button = UIButton(type: .custom, primaryAction: UIAction { [weak self] _ in
+                guard !selected else { return }
+                UIApplication.shared.setAlternateIconName(name) { error in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.render()
+                        guard let error else { return }
+                        let alert = UIAlertController(title: "Иконка не изменена",
+                                                      message: error.localizedDescription, preferredStyle: .alert)
+                        alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
+                        self.present(alert, animated: true)
+                    }
+                }
+            })
+            button.accessibilityLabel = label
+            if selected { button.accessibilityTraits.insert(.selected) }
+            let thumbnail = UIImageView(image: UIImage(named: (name ?? "AppIcon") + "Sample"))
+            thumbnail.contentMode = .scaleAspectFit
+            thumbnail.layer.cornerRadius = 11
+            thumbnail.layer.cornerCurve = .continuous
+            thumbnail.clipsToBounds = true
+            thumbnail.translatesAutoresizingMaskIntoConstraints = false
+            let ring = UIView()
+            ring.layer.cornerRadius = 14
+            ring.layer.cornerCurve = .continuous
+            ring.layer.borderWidth = selected ? 2 : 0
+            ring.layer.borderColor = ChatPreferences.accent.color.resolvedColor(with: traitCollection).cgColor
+            ring.isUserInteractionEnabled = false
+            ring.translatesAutoresizingMaskIntoConstraints = false
+            ring.addSubview(thumbnail)
+            button.addSubview(ring)
+            NSLayoutConstraint.activate([
+                button.heightAnchor.constraint(equalToConstant: 62),
+                ring.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+                ring.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+                ring.widthAnchor.constraint(equalToConstant: 54),
+                ring.heightAnchor.constraint(equalToConstant: 54),
+                thumbnail.centerXAnchor.constraint(equalTo: ring.centerXAnchor),
+                thumbnail.centerYAnchor.constraint(equalTo: ring.centerYAnchor),
+                thumbnail.widthAnchor.constraint(equalToConstant: 46),
+                thumbnail.heightAnchor.constraint(equalToConstant: 46)
+            ])
+            row.addArrangedSubview(button)
+        }
+        section.addArrangedSubview(row)
     }
 }

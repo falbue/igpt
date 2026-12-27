@@ -226,7 +226,7 @@ final class ChatGPTAuth {
 
     func stream(
         model: String, effort: ChatReasoningEffort?, messages: [ChatMessage], clientID: String,
-        onDelta: @MainActor (String) -> Void
+        instructions: String?, onDelta: @MainActor (String) -> Void
     ) async throws -> String {
         let credentials = try await freshCredentials(for: clientID)
         try Task.checkCancellation()
@@ -239,16 +239,17 @@ final class ChatGPTAuth {
         request.setValue("Bearer " + credentials.accessToken, forHTTPHeaderField: "Authorization")
         let context = ChatPreferences.compactContext ? 6 : nil
         return try await Self.readResponse(request, http: http, model: model, effort: effort,
-                                           messages: messages, previousTurns: context, onDelta: onDelta)
+                                           messages: messages, previousTurns: context, instructions: instructions, onDelta: onDelta)
     }
 
     nonisolated private static func readResponse(
         _ base: URLRequest, http: URLSession, model: String, effort: ChatReasoningEffort?,
-        messages: [ChatMessage], previousTurns: Int?, onDelta: @MainActor (String) -> Void
+        messages: [ChatMessage], previousTurns: Int?, instructions: String?,
+        onDelta: @MainActor (String) -> Void
     ) async throws -> String {
         var request = base
         request.httpBody = try JSONEncoder().encode(ChatResponseRequest(
-            model: model, effort: effort, messages: messages, previousTurns: previousTurns
+            model: model, effort: effort, messages: messages, previousTurns: previousTurns, instructions: instructions
         ))
         try Task.checkCancellation()
 

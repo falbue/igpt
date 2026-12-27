@@ -39,6 +39,7 @@ struct ChatRecord: Codable {
 
     var summary = Summary(id: UUID(), title: "Новый чат", updatedAt: Date())
     var model: String?
+    var instructions: ChatInstructions?
     var messages: [ChatMessage] = []
 
     struct Versions: Codable {

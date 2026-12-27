@@ -69,7 +69,7 @@ enum ChatMarkdown {
             target.addArrangedSubview(tableView(table))
         case let heading as Heading:
             let style: UIFont.TextStyle = heading.level == 1 ? .title2 : heading.level == 2 ? .title3 : .headline
-            let view = textView(inline(heading, font: .preferredFont(forTextStyle: style), traits: .traitBold))
+            let view = textView(inline(heading, font: ChatPreferences.bodyFont(style: style), traits: .traitBold))
             view.accessibilityTraits.insert(.header)
             target.addArrangedSubview(view)
         case let code as CodeBlock:
@@ -127,6 +127,7 @@ enum ChatMarkdown {
         caption.text = language?.isEmpty == false ? language : "Код"
         let copy = UIButton(type: .system, primaryAction: UIAction { _ in
             UIPasteboard.general.string = code
+            ChatPreferences.feedback()
             UIAccessibility.post(notification: .announcement, argument: "Код скопирован")
         })
         copy.setImage(UIImage(systemName: "doc.on.doc"), for: .normal)
@@ -175,7 +176,7 @@ enum ChatMarkdown {
             let row = UIStackView()
             row.spacing = 1
             for (column, cell) in node.children.enumerated() {
-                let content = textView(inline(cell, font: .preferredFont(forTextStyle: .subheadline),
+                let content = textView(inline(cell, font: ChatPreferences.bodyFont(style: .subheadline),
                                               traits: rowIndex == 0 ? .traitBold : []))
                 switch alignments.indices.contains(column) ? alignments[column] : nil {
                 case .center?: content.textAlignment = .center
@@ -329,7 +330,7 @@ final class ChatMessageCell: UITableViewCell {
     private lazy var userEdges = [
         card.rightAnchor.constraint(equalTo: contentView.rightAnchor, constant: -12),
         card.leftAnchor.constraint(greaterThanOrEqualTo: contentView.leftAnchor, constant: 12),
-        card.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.82),
+        card.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: ChatPreferences.width.fraction),
         actions.trailingAnchor.constraint(equalTo: card.trailingAnchor),
         userWidth
     ]
@@ -342,7 +343,7 @@ final class ChatMessageCell: UITableViewCell {
         selectionStyle = .none
         backgroundColor = .clear
         card.isLayoutMarginsRelativeArrangement = true
-        card.layer.cornerRadius = 16
+        card.layer.cornerRadius = ChatPreferences.shape.radius
         card.layer.cornerCurve = .continuous
         card.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(card)
