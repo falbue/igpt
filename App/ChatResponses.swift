@@ -174,6 +174,32 @@ struct ChatResponseRequest: Encodable {
 }
 
 struct ChatResponseEvent: Decodable {
+    struct Annotation: Decodable {
+        let type: String?
+        let url: String?
+    }
+
+    // Some responses provide URLs only as annotations, either streamed or in the final payload.
+    func displayText(deltas: String, streamed: [Annotation]) -> String {
+        let final = response?.text ?? ""
+        let body = final.isEmpty ? deltas : final
+        var sources: [String] = []
+        var seen = Set<URL>()
+        func add(_ citation: Annotation) {
+            guard citation.type == "url_citation", let raw = citation.url,
+                  let url = ChatLinks.url(raw), url.scheme?.lowercased() != "mailto",
+                  seen.insert(url).inserted, !body.contains(raw), !body.contains(url.absoluteString) else { return }
+            sources.append("<" + url.absoluteString + ">")
+        }
+        for item in response?.output ?? [] {
+            for part in item.content ?? [] where part.type == "output_text" {
+                for annotation in part.annotations ?? [] { add(annotation) }
+            }
+        }
+        for annotation in streamed { add(annotation) }
+        return ([body] + sources).filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
     struct Failure: Decodable {
         let code: String?
 
@@ -194,6 +220,17 @@ struct ChatResponseEvent: Decodable {
                 let type: String?
                 let text: String?
                 let refusal: String?
+                let annotations: [Annotation]?
+
+                private enum CodingKeys: String, CodingKey { case type, text, refusal, annotations }
+
+                init(from decoder: Decoder) throws {
+                    let fields = try decoder.container(keyedBy: CodingKeys.self)
+                    type = try? fields.decode(String.self, forKey: .type)
+                    text = try? fields.decode(String.self, forKey: .text)
+                    refusal = try? fields.decode(String.self, forKey: .refusal)
+                    annotations = try? fields.decode([Annotation].self, forKey: .annotations)
+                }
             }
             let content: [Part]?
 
@@ -233,17 +270,19 @@ struct ChatResponseEvent: Decodable {
 
     let type: String
     let delta: String?
+    let annotation: Annotation?
     let code: String?
     let error: Failure?
     let response: Response?
 
-    private enum CodingKeys: String, CodingKey { case type, delta, code, error, response }
+    private enum CodingKeys: String, CodingKey { case type, delta, code, error, response, annotation }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         type = try values.decodeIfPresent(String.self, forKey: .type)
             ?? (values.contains(.error) || values.contains(.code) ? "error" : "")
         delta = try? values.decode(String.self, forKey: .delta)
+        annotation = type == "response.output_text.annotation.added" ? try? values.decode(Annotation.self, forKey: .annotation) : nil
         code = try? values.decode(String.self, forKey: .code)
         error = try? values.decode(Failure.self, forKey: .error)
         switch type {

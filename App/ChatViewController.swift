@@ -495,6 +495,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             remove.widthAnchor.constraint(equalToConstant: 44).isActive = true
             remove.heightAnchor.constraint(equalToConstant: 44).isActive = true
             let row = UIStackView(arrangedSubviews: [label, remove])
+            if attachment.kind == .image {
+                row.insertArrangedSubview(ChatPhoto(attachment, compact: true), at: 0)
+                row.spacing = 8
+            }
             row.alignment = .center
             attachmentList.addArrangedSubview(row)
         }
@@ -912,7 +916,14 @@ extension ChatViewController {
         }
         let reply = UIAction(title: "Ответить".igpt, image: UIImage(systemName: "arrowshape.turn.up.left"),
                              attributes: message.text.isEmpty ? .disabled : []) { [weak self] _ in self?.quote(message.text) }
-        return UIMenu(children: [reply, mark, branch])
+        var actions = [reply, mark, branch]
+        if message.role == .assistant {
+            actions.append(UIAction(title: "Скопировать Markdown".igpt, image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.setItems([[UTType.plainText.identifier: message.text]], options: [.localOnly: true])
+                ChatPreferences.feedback()
+            })
+        }
+        return UIMenu(children: actions)
     }
 
     private func showIndex(_ section: Int) {

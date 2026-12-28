@@ -116,9 +116,8 @@ final class ChatIndex: UITableViewController, UISearchResultsUpdating {
                 pdf.autoScales = true
                 content = pdf
             case .image:
-                let photo = UIImageView(image: UIImage(data: file.data))
-                photo.contentMode = .scaleAspectFit
-                content = photo
+                ChatImageViewer.open(file, from: search.isActive ? search : self)
+                return
             case .text:
                 let text = UITextView()
                 text.isEditable = false
@@ -154,7 +153,7 @@ final class ChatIndex: UITableViewController, UISearchResultsUpdating {
 
 enum ChatImages {
     static func links(_ node: Markup) -> [URL] {
-        if let image = node as? Markdown.Image, let source = image.source, let url = URL(string: source),
+        if let image = node as? Markdown.Image, let source = image.source, let url = ChatLinks.url(source),
            url.scheme?.lowercased() == "https", url.user == nil, url.password == nil, url.host?.isEmpty == false {
             return [url]
         }

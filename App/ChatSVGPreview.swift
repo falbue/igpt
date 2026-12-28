@@ -106,7 +106,7 @@ final class ChatSVGPreview: UIView {
         var parent = next
         while let current = parent {
             if let presenter = current as? UIViewController {
-                let viewer = ChatSVGViewer(image: image)
+                let viewer = ChatImageViewer(image: image)
                 viewer.title = mermaid ? "Mermaid" : "SVG"
                 let navigation = UINavigationController(rootViewController: viewer)
                 navigation.modalPresentationStyle = .fullScreen
@@ -148,7 +148,16 @@ final class ChatSVGPreview: UIView {
     }
 }
 
-private final class ChatSVGViewer: UIViewController, UIScrollViewDelegate {
+final class ChatImageViewer: UIViewController, UIScrollViewDelegate {
+    static func open(_ file: ChatAttachment, from presenter: UIViewController) {
+        guard let image = UIImage(data: file.data), presenter.presentedViewController == nil else { return }
+        let viewer = ChatImageViewer(image: image)
+        viewer.title = file.name
+        let navigation = UINavigationController(rootViewController: viewer)
+        navigation.modalPresentationStyle = .fullScreen
+        presenter.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
     private let scroll = UIScrollView()
     private let picture: UIImageView
     private let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

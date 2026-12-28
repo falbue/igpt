@@ -22,7 +22,7 @@ enum Diagnostics {
         else { last = "LOCAL" }
     }
 
-    static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0" }
+    static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.1" }
     static var report: String {
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         return "igpt \(version) (\(build))\niOS \(UIDevice.current.systemVersion)\nThermal \(ProcessInfo.processInfo.thermalState.rawValue)\nError \(last)"

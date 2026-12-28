@@ -273,6 +273,7 @@ final class ChatGPTAuth {
 
             var events = ChatEventStream()
             var deltaText = ""
+            var citations: [ChatResponseEvent.Annotation] = []
             for try await byte in bytes {
                 guard let payload = try events.consume(byte), payload != Data("[DONE]".utf8) else { continue }
                 try Task.checkCancellation()
@@ -285,9 +286,10 @@ final class ChatGPTAuth {
                         deltaText.append(delta)
                         await onDelta(delta)
                     }
+                case "response.output_text.annotation.added":
+                    if let citation = event.annotation, citation.type == "url_citation" { citations.append(citation) }
                 case "response.completed":
-                    let final = event.response?.text ?? ""
-                    let text = final.isEmpty ? deltaText : final
+                    let text = event.displayText(deltas: deltaText, streamed: citations)
                     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                         throw ChatResponseIssue.empty
                     }

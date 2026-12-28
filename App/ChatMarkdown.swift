@@ -9,7 +9,7 @@ enum ChatMarkdown {
         let blocks = ChatSVG.blocks(source)
         if blocks.isEmpty {
             for view in stack.arrangedSubviews { view.removeFromSuperview() }
-            stack.addArrangedSubview(plain(source))
+            stack.addArrangedSubview(plain(source, links: true))
         } else {
             var sharedCount = 0
             for (old, new) in zip(previous, blocks) {
@@ -22,10 +22,21 @@ enum ChatMarkdown {
         previous = blocks
     }
 
-    static func plain(_ text: String, style: UIFont.TextStyle = .body) -> UITextView {
-        textView(NSAttributedString(string: text, attributes: [
+    static func plain(_ text: String, style: UIFont.TextStyle = .body, links: Bool = false) -> UITextView {
+        let value = NSMutableAttributedString(string: text, attributes: [
             .font: style == .body ? ChatPreferences.bodyFont() : UIFont.preferredFont(forTextStyle: style), .foregroundColor: UIColor.label
-        ]))
+        ])
+        if links { detectLinks(in: value) }
+        return textView(value)
+    }
+
+    private static func detectLinks(in value: NSMutableAttributedString) {
+        let text = value.string
+        guard !text.isEmpty, text.contains(".") || text.contains("://") || text.contains("@") else { return }
+        linkDetector?.enumerateMatches(in: text, range: NSRange(location: 0, length: value.length)) { match, _, _ in
+            guard let match, let url = ChatLinks.url(match.url?.absoluteString) else { return }
+            value.addAttribute(.link, value: url, range: match.range)
+        }
     }
 
     private static func textView(_ text: NSAttributedString) -> UITextView {
@@ -100,7 +111,7 @@ enum ChatMarkdown {
             rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
             target.addArrangedSubview(rule)
         default:
-            target.addArrangedSubview(plain(node.format()))
+            target.addArrangedSubview(plain(node.format(), links: true))
         }
     }
 
@@ -164,6 +175,7 @@ enum ChatMarkdown {
             }
             text.addAttribute(.foregroundColor, value: color, range: range)
         }
+        if kind.isEmpty || ["text", "plaintext", "url"].contains(kind) { detectLinks(in: text) }
         body.addArrangedSubview(textView(text))
         return inset(body, background: .secondarySystemGroupedBackground)
     }
@@ -245,9 +257,16 @@ enum ChatMarkdown {
             case is Strong: traits.insert(.traitBold)
             case is Emphasis: traits.insert(.traitItalic)
             case is Strikethrough: attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-            case let link as Link: attributes[.link] = safeURL(link.destination)
+            case let link as Link:
+                attributes[.link] = ChatLinks.url(link.destination)
+                literal = ChatLinks.emptyLabel(link.plainText, destination: link.destination)
+                if attributes[.link] == nil, literal == nil, let destination = link.destination,
+                   !destination.isEmpty, destination != link.plainText {
+                    // Unsupported destinations such as sandbox paths should still be copyable.
+                    literal = link.plainText + " (" + destination + ")"
+                }
             case let image as Markdown.Image:
-                attributes[.link] = safeURL(image.source)
+                if attributes[.link] == nil { attributes[.link] = ChatLinks.url(image.source) }
                 if image.childCount == 0 { literal = "Изображение".igpt }
             case is SoftBreak: literal = " "
             case is LineBreak: literal = "\n"
@@ -261,28 +280,45 @@ enum ChatMarkdown {
                         .map { UIFont(descriptor: $0, size: font.pointSize) } ?? font
                 }
                 let text = NSMutableAttributedString(string: literal, attributes: attributes)
-                if item is Markdown.Text, attributes[.link] == nil, !literal.isEmpty {
-                    let range = NSRange(location: 0, length: text.length)
-                    linkDetector?.enumerateMatches(in: literal, range: range) { match, _, _ in
-                        guard let match, let url = safeURL(match.url?.absoluteString) else { return }
-                        text.addAttribute(.link, value: url, range: match.range)
-                    }
+                if attributes[.link] == nil, item is Markdown.Text || item is InlineCode {
+                    detectLinks(in: text)
                 }
                 output.append(text)
             } else {
-                for child in item.children { append(child, traits: traits, attributes: attributes) }
+                appendChildren(item, traits: traits, attributes: attributes)
             }
         }
 
-        for child in node.children { append(child, traits: traits, attributes: [.foregroundColor: UIColor.label]) }
-        return output
-    }
+        // Accept paired anchor tags only. No HTML execution or resource fetching.
+        func appendChildren(_ parent: Markup, traits: UIFontDescriptor.SymbolicTraits,
+                            attributes: [NSAttributedString.Key: Any]) {
+            var anchor: (url: URL, start: Int)?
+            for child in parent.children {
+                if let tag = (child as? InlineHTML)?.rawHTML, attributes[.link] == nil {
+                    if let url = ChatLinks.anchorURL(tag) {
+                        anchor = (url, output.length)
+                        continue
+                    }
+                    if tag.lowercased() == "</a>", let active = anchor {
+                        if output.length == active.start {
+                            output.append(NSAttributedString(string: active.url.absoluteString, attributes: [.font: font]))
+                        }
+                        let range = NSRange(location: active.start, length: output.length - active.start)
+                        output.addAttribute(.link, value: active.url, range: range)
+                        anchor = nil
+                        continue
+                    }
+                }
+                append(child, traits: traits, attributes: attributes)
+            }
+            if let anchor {
+                output.append(NSAttributedString(string: " " + anchor.url.absoluteString,
+                                                 attributes: [.font: font, .link: anchor.url]))
+            }
+        }
 
-    fileprivate static func safeURL(_ source: String?) -> URL? {
-        guard let source, let url = URL(string: source),
-              let scheme = url.scheme?.lowercased(), ["https", "http", "mailto"].contains(scheme) else { return nil }
-        if scheme != "mailto", url.host?.isEmpty != false { return nil }
-        return url
+        appendChildren(node, traits: traits, attributes: [.foregroundColor: UIColor.label])
+        return output
     }
 }
 
@@ -309,16 +345,20 @@ private final class ChatLinkTextView: UITextView, UIGestureRecognizerDelegate {
     private func link(at point: CGPoint) -> URL? {
         guard let text = attributedText, text.length > 0 else { return nil }
         let location = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
-        // Reject taps outside rendered glyphs, including blank space at the end of a line.
         let manager = layoutManager
+        manager.ensureLayout(for: textContainer)
         let glyph = manager.glyphIndex(for: location, in: textContainer)
-        guard glyph < manager.numberOfGlyphs,
-              manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
-                .contains(location) else { return nil }
+        guard glyph < manager.numberOfGlyphs else { return nil }
         let index = manager.characterIndexForGlyph(at: glyph)
-        guard index < text.length,
-              let url = text.attribute(.link, at: index, effectiveRange: nil) as? URL else { return nil }
-        return ChatMarkdown.safeURL(url.absoluteString)
+        var range = NSRange()
+        guard index < text.length, let value = text.attribute(.link, at: index, effectiveRange: &range) else { return nil }
+        // Test the link segment on this line, including whitespace within the label.
+        var line = NSRange()
+        _ = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &line)
+        let segment = NSIntersectionRange(line, manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil))
+        guard segment.length > 0, manager.boundingRect(forGlyphRange: segment, in: textContainer)
+            .insetBy(dx: -2, dy: -3).contains(location) else { return nil }
+        return ChatLinks.url((value as? URL)?.absoluteString ?? (value as? String))
     }
 }
 
@@ -340,7 +380,7 @@ private final class ChatLinkInteraction: NSObject, UITextViewDelegate {
 
     func textView(_ textView: UITextView, shouldInteractWith url: URL,
                   in characterRange: NSRange, interaction: UITextItemInteraction) -> Bool {
-        guard let destination = ChatMarkdown.safeURL(url.absoluteString) else { return false }
+        guard let destination = ChatLinks.url(url.absoluteString) else { return false }
         guard interaction == .invokeDefaultAction else { return true }
         UIApplication.shared.open(destination)
         return false
@@ -508,9 +548,14 @@ final class ChatMessageCell: UITableViewCell {
                 userWidth.constant = 350
                 card.addArrangedSubview(ChatSVGPreview(xml: xml))
             } else if !text.isEmpty {
-                card.addArrangedSubview(ChatMarkdown.plain(text))
+                card.addArrangedSubview(ChatMarkdown.plain(text, links: true))
             }
             for (file, name) in zip(files, names) {
+                if file.kind == .image {
+                    userWidth.constant = max(userWidth.constant, 300)
+                    card.addArrangedSubview(ChatPhoto(file))
+                    continue
+                }
                 if file.kind == .text, let contents = String(data: file.data, encoding: .utf8),
                    let xml = ChatSVG.document(contents) {
                     userWidth.constant = 350
