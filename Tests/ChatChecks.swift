@@ -1,4 +1,4 @@
-// Foundation-only checks. Compile with ChatHistory, ChatResponses, ChatSession and ChatCode.
+// Foundation-only checks. Run with Tests/run.sh.
 import Foundation
 
 enum AuthIssue: Error { case permission, invalidGrant }

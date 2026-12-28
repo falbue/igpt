@@ -10,6 +10,8 @@ final class ChatSessions {
         return session
     }
 
+    var busy: Bool { !running.isEmpty }
+
     func stopAll() {
         for session in Array(running.values) { session.stop() }
     }
@@ -63,7 +65,7 @@ final class ChatSession {
         task = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             do {
-                let request = try await context.request(chat: snapshot, model: model.slug,
+                let request = try await history.prepare(context, chat: snapshot, model: model.slug,
                                                         effort: model.efforts.first, instructions: instructions)
                 try Task.checkCancellation()
                 let result = try await auth.stream(request, clientID: history.clientID) { [weak self] delta in
@@ -128,6 +130,7 @@ final class ChatSession {
         partial = ""
         task = nil
         #if os(iOS)
+        if let failure { Diagnostics.record(failure) }
         status?.finish(success: !stopped && failure == nil, visible: isVisible?() ?? false)
         status = nil
         #endif

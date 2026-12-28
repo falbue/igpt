@@ -57,10 +57,10 @@ final class GenerationStatus {
         defer { releaseTime() }
         guard success, UserDefaults.standard.bool(forKey: "chat.notify") else { return }
         if UIApplication.shared.applicationState == .active {
-            if !visible { UIAccessibility.post(notification: .announcement, argument: "Ответ готов") }
+            if !visible { UIAccessibility.post(notification: .announcement, argument: "Ответ готов".igpt) }
             if !visible, let window = (UIApplication.shared.delegate as? AppDelegate)?.window {
                 let label = UILabel()
-                label.text = "  ✓  Ответ готов  "
+                label.text = "  ✓  Ответ готов  ".igpt
                 label.font = .preferredFont(forTextStyle: .headline)
                 label.backgroundColor = .secondarySystemBackground
                 label.layer.cornerRadius = 14
@@ -78,7 +78,7 @@ final class GenerationStatus {
         }
         let content = UNMutableNotificationContent()
         content.title = "igpt"
-        content.body = "Ответ готов"
+        content.body = "Ответ готов".igpt
         content.sound = .default
         let request = UNNotificationRequest(identifier: id.uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)

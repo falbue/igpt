@@ -1,11 +1,12 @@
 name: igpt
 options:
+  developmentLanguage: ru
   deploymentTarget:
     iOS: "16.0"
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.9.0"
+    MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
 packages:
   SwiftMath:
@@ -24,7 +25,7 @@ targets:
   igpt:
     type: application
     platform: iOS
-    sources: [App, Shared]
+    sources: [App, Shared, Localization]
     info:
       path: Generated/App-Info.plist
       properties:
@@ -60,11 +61,14 @@ targets:
       configs:
         Release:
           ARCHS: arm64
+          SWIFT_OPTIMIZATION_LEVEL: "-Osize"
+          DEAD_CODE_STRIPPING: YES
+          STRIP_INSTALLED_PRODUCT: YES
     scheme: {}
   IGPTWidgets:
     type: app-extension
     platform: iOS
-    sources: [Extensions/Widget, Shared/ChatRoute.swift, Shared/GenerationActivity.swift]
+    sources: [Extensions/Widget, Localization, Shared/ChatRoute.swift, Shared/GenerationActivity.swift]
     info:
       path: Generated/Widget-Info.plist
       properties:
@@ -85,6 +89,7 @@ targets:
     platform: iOS
     sources:
       - Extensions/Share
+      - Localization
       - Shared/ShareInbox.swift
       - App/ChatAttachmentPicker.swift
       - App/ChatHistory.swift

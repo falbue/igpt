@@ -16,20 +16,20 @@ final class ChatEditController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Изменить сообщение"
+        title = "Изменить сообщение".igpt
         view.backgroundColor = appBackground
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self,
                                                            action: #selector(cancel))
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "arrow.up.circle.fill"),
                                                             style: .done, target: self, action: #selector(send))
-        navigationItem.rightBarButtonItem?.accessibilityLabel = "Отправить изменённое сообщение"
+        navigationItem.rightBarButtonItem?.accessibilityLabel = "Отправить изменённое сообщение".igpt
         input.text = message.text
         input.font = ChatPreferences.bodyFont()
         input.backgroundColor = .secondarySystemBackground
         input.layer.cornerRadius = 12
         input.textContainerInset = UIEdgeInsets(top: 12, left: 8, bottom: 12, right: 8)
-        let note = bodyLabel("Будет создан новый вариант. Исходная переписка сохранится." +
-                             (message.supportedAttachments.isEmpty ? "" : " Вложения останутся в сообщении."))
+        let note = bodyLabel("Будет создан новый вариант. Исходная переписка сохранится.".igpt +
+                             (message.supportedAttachments.isEmpty ? "" : " Вложения останутся в сообщении.".igpt))
         note.font = .preferredFont(forTextStyle: .footnote)
         note.textColor = .secondaryLabel
         let stack = UIStackView(arrangedSubviews: [note, input])

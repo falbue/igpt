@@ -15,16 +15,16 @@ final class ShareController: UIViewController {
         image.contentMode = .center
         let title = UILabel()
         title.font = .preferredFont(forTextStyle: .title2)
-        title.text = "Черновик для igpt"
+        title.text = "Черновик для igpt".igpt
         title.textAlignment = .center
-        status.text = "Подготовка…"
+        status.text = "Подготовка…".igpt
         status.font = .preferredFont(forTextStyle: .body)
         status.textAlignment = .center
         status.numberOfLines = 6
-        accept.configuration?.title = "Сохранить в igpt"
+        accept.configuration?.title = "Сохранить в igpt".igpt
         accept.isEnabled = false
         accept.addTarget(self, action: #selector(save), for: .touchUpInside)
-        let cancel = UIButton(type: .system, primaryAction: UIAction(title: "Отмена") { [weak self] _ in
+        let cancel = UIButton(type: .system, primaryAction: UIAction(title: "Отмена".igpt) { [weak self] _ in
             self?.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
         })
         let stack = UIStackView(arrangedSubviews: [image, title, status, accept, cancel])
@@ -51,10 +51,10 @@ final class ShareController: UIViewController {
                         throw CocoaError(.fileWriteOutOfSpace)
                     }
                 }
-                status.text = "Файлов — \(draft.attachments.count). Откройте список чатов igpt и нажмите «Импортировать». Отправка в ChatGPT — только вручную."
+                status.text = String(format: "Файлов — %@. Откройте список чатов igpt и нажмите «Импортировать». Отправка в ChatGPT — только вручную.".igpt, String(describing: draft.attachments.count))
                 accept.isEnabled = !draft.text.isEmpty || !draft.attachments.isEmpty
             } catch {
-                status.text = "Не удалось добавить материал. Поддерживаются текст, ссылки, фото, PDF и текстовые файлы. До 4 вложений и 12 МБ суммарно."
+                status.text = "Не удалось добавить материал. Поддерживаются текст, ссылки, фото, PDF и текстовые файлы. До 4 вложений и 12 МБ суммарно.".igpt
             }
         }
     }
@@ -112,7 +112,7 @@ final class ShareController: UIViewController {
             completed = true
             extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
         } catch {
-            status.text = "Не удалось сохранить черновик. Проверьте доступ к общей папке igpt после установки через TrollStore."
+            status.text = "Не удалось сохранить черновик. Проверьте доступ к общей папке igpt после установки через TrollStore.".igpt
         }
     }
 }

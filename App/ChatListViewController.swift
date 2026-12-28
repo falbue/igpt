@@ -32,24 +32,24 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Чаты"
+        title = "Чаты".igpt
         search.searchResultsUpdater = self
         search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = "Поиск по чатам"
+        search.searchBar.placeholder = "Поиск по чатам".igpt
         navigationItem.searchController = search
         navigationItem.hidesSearchBarWhenScrolling = false
         definesPresentationContext = true
-        filters.accessibilityLabel = "Разделы и папки"
+        filters.accessibilityLabel = "Разделы и папки".igpt
         navigationItem.leftBarButtonItem = filters
-        temporary.accessibilityLabel = "Временный чат"
+        temporary.accessibilityLabel = "Временный чат".igpt
         auth.sessions.onChange = { [weak self] in
             guard let self, self.navigationController?.topViewController === self else { return }
             self.refreshList()
         }
         let settingsButton = UIBarButtonItem(image: UIImage(systemName: "gearshape"), style: .plain,
                                             target: self, action: #selector(openAccount))
-        settingsButton.accessibilityLabel = "Настройки"
-        newChatButton.accessibilityLabel = "Новый чат"
+        settingsButton.accessibilityLabel = "Настройки".igpt
+        newChatButton.accessibilityLabel = "Новый чат".igpt
         navigationItem.rightBarButtonItems = [settingsButton, temporary, newChatButton]
         NotificationCenter.default.addObserver(self, selector: #selector(updateInbox),
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -87,13 +87,15 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
                 applyFilter()
             } else {
                 filter = .all
-                title = "Чаты"
+                title = "Чаты".igpt
                 search.searchBar.text = nil
                 filters.menu = nil
-                showEmptyState("Войдите через ChatGPT, чтобы начать чат.")
+                tableView.backgroundView = StartView(title: "Добро пожаловать в igpt".igpt,
+                    detail: "История хранится на этом iPhone. Сообщения и вложения передаются OpenAI при отправке. Для начала подключите подписку ChatGPT.".igpt,
+                    button: "Войти через ChatGPT".igpt) { [weak self] in self?.openAccount() }
             }
         } catch {
-            showEmptyState("Не удалось открыть историю чатов.")
+            showEmptyState("Не удалось открыть историю чатов.".igpt)
         }
         for item in [newChatButton, temporary, filters] { item.isEnabled = history != nil }
         search.searchBar.isUserInteractionEnabled = history != nil
@@ -106,12 +108,21 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
         title = filter.title
         let folders = library.folders.map { ChatLibrary.Filter.folder($0) }
         let options: [ChatLibrary.Filter] = [.all, .favorites] + folders + [.archive, .trash]
-        filters.menu = UIMenu(children: options.map { option in
+        var actions = options.map { option in
             UIAction(title: option.title, state: option == filter ? .on : .off) { [weak self] _ in
                 self?.filter = option
                 self?.applyFilter()
             }
-        })
+        }
+        if case .folder(let name) = filter, let history {
+            actions.insert(UIAction(title: "Настроить проект".igpt, image: UIImage(systemName: "folder.badge.gearshape")) { [weak self] _ in
+                do {
+                    let page = try WorkspaceEditor(history: history, folder: name)
+                    self?.navigationController?.pushViewController(page, animated: true)
+                } catch { self?.showError("Не удалось открыть проект.".igpt) }
+            }, at: 0)
+        }
+        filters.menu = UIMenu(children: actions)
         updateSearchResults(for: search)
     }
 
@@ -135,15 +146,19 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
             } catch is CancellationError {
                 return
             } catch {
-                if !Task.isCancelled { self?.showError("Не удалось прочитать переписку для поиска.") }
+                if !Task.isCancelled { self?.showError("Не удалось прочитать переписку для поиска.".igpt) }
             }
         }
     }
 
     private func display(_ results: [ChatRecord.Summary], searching: Bool) {
         chats = results
-        let empty = searching ? "Ничего не найдено." : (filter == .all ? "Создайте первый чат кнопкой «+»." : "Здесь пока нет чатов.")
-        showEmptyState(chats.isEmpty ? empty : nil)
+        let empty = searching ? "Ничего не найдено.".igpt : "Здесь пока нет чатов.".igpt
+        if chats.isEmpty && !searching && filter == .all {
+            tableView.backgroundView = StartView(title: "Начните разговор".igpt,
+                detail: "Пишите сообщения, прикрепляйте файлы или распознавайте текст с фото.".igpt,
+                button: "Новый чат".igpt) { [weak self] in self?.createChat() }
+        } else { showEmptyState(chats.isEmpty ? empty : nil) }
         tableView.reloadData()
     }
 
@@ -159,13 +174,13 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
         content.text = item.title ?? chat.title
         content.textProperties.numberOfLines = 1
         var details = [String]()
-        if item.pinned { details.append("Закреплён") }
+        if item.pinned { details.append("Закреплён".igpt) }
         if item.favorite { details.append("★") }
-        if let folder = item.folder { details.append(folder) }
-        if item.location == .archive { details.append("Архив") }
+        if let folder = item.folder { details.append(library.projects?[folder] == nil ? folder : "▣ " + folder) }
+        if item.location == .archive { details.append("Архив".igpt) }
         details.append(chat.updatedAt.formatted(date: .abbreviated, time: .shortened))
         if let history, auth.sessions.active(chat.id, account: history.clientID) != nil {
-            details = ["Генерируется ответ…"]
+            details = ["Генерируется ответ…".igpt]
             content.secondaryTextProperties.color = .systemBlue
         }
         content.secondaryText = details.joined(separator: " · ")
@@ -173,7 +188,7 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
         let more = UIButton(type: .system)
         more.frame.size = CGSize(width: 44, height: 44)
         more.setImage(UIImage(systemName: "ellipsis.circle"), for: .normal)
-        more.accessibilityLabel = "Действия с чатом"
+        more.accessibilityLabel = "Действия с чатом".igpt
         more.menu = actions(for: chat)
         more.showsMenuAsPrimaryAction = true
         cell.accessoryView = more
@@ -202,7 +217,7 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
                       self.presentedViewController == nil || self.search.isActive else { return }
                 self.open(try ChatSession(chat: chat, history: history, auth: self.auth))
             } catch {
-                if !Task.isCancelled { self?.showError("Не удалось открыть чат.") }
+                if !Task.isCancelled { self?.showError("Не удалось открыть чат.".igpt) }
             }
         }
     }
@@ -216,7 +231,7 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
 
     func launch(_ route: ChatRoute) {
         guard let history else {
-            showError("Сначала войдите через ChatGPT в настройках.")
+            showError("Сначала войдите через ChatGPT в настройках.".igpt)
             return
         }
         if route == .temporary { startTemporary(); return }
@@ -230,7 +245,7 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
             if case .folder(let name) = filter { change(chat.summary.id) { $0.folder = name } }
             open(try ChatSession(chat: chat, history: history, auth: auth), scan: route == .scan)
         } catch {
-            showError("Не удалось сохранить новый чат.")
+            showError("Не удалось сохранить новый чат.".igpt)
         }
     }
 
@@ -249,13 +264,13 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
         let chat = chats[indexPath.row]
         let id = chat.id
         guard library[id].location != .trash else { return nil }
-        let rename = UIContextualAction(style: .normal, title: "Имя") { [weak self] _, _, done in
+        let rename = UIContextualAction(style: .normal, title: "Имя".igpt) { [weak self] _, _, done in
             done(true)
             self?.enterName(chat, folder: false)
         }
         rename.image = UIImage(systemName: "pencil")
         rename.backgroundColor = .systemBlue
-        let trash = UIContextualAction(style: .destructive, title: "В корзину") { [weak self] _, _, done in
+        let trash = UIContextualAction(style: .destructive, title: "В корзину".igpt) { [weak self] _, _, done in
             done(true)
             self?.change(id) { $0.location = .trash }
         }
@@ -285,7 +300,7 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
 
     private func showError(_ message: String) {
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Закрыть".igpt, style: .cancel))
         presenter.present(alert, animated: !UIAccessibility.isReduceMotionEnabled)
     }
 }
@@ -293,14 +308,14 @@ final class ChatListViewController: UITableViewController, UISearchResultsUpdati
 private extension ChatListViewController {
     @objc func startTemporary() {
         guard let history else { return }
-        let dialog = UIAlertController(title: "Временный чат",
-            message: "Переписка и черновик не сохранятся на устройстве. При выходе из чата ответ остановится. Запросы передаются OpenAI.", preferredStyle: .alert)
-        dialog.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-        dialog.addAction(UIAlertAction(title: "Начать", style: .default) { [weak self] _ in
+        let dialog = UIAlertController(title: "Временный чат".igpt,
+            message: "Переписка и черновик не сохранятся на устройстве. При выходе из чата ответ остановится. Запросы передаются OpenAI.".igpt, preferredStyle: .alert)
+        dialog.addAction(UIAlertAction(title: "Отмена".igpt, style: .cancel))
+        dialog.addAction(UIAlertAction(title: "Начать".igpt, style: .default) { [weak self] _ in
             guard let self else { return }
             let memory = ChatHistory(clientID: history.clientID, temporary: true)
             do { open(try ChatSession(chat: ChatRecord(), history: memory, auth: auth)) }
-            catch { showError("Не удалось начать временный чат.") }
+            catch { showError("Не удалось начать временный чат.".igpt) }
         })
         presenter.present(dialog, animated: true)
     }
@@ -313,7 +328,7 @@ private extension ChatListViewController {
             try history.saveLibrary(copy)
             library = copy
             applyFilter()
-        } catch { showError("Не удалось сохранить изменения.") }
+        } catch { showError("Не удалось сохранить изменения.".igpt) }
     }
 
     func actions(for chat: ChatRecord.Summary) -> UIMenu {
@@ -328,62 +343,78 @@ private extension ChatListViewController {
         }
         if item.location == .trash {
             return UIMenu(children: [
-                action("Восстановить", "arrow.uturn.backward") { $0.change(id) { $0.location = .inbox } },
-                action("Удалить навсегда", "trash", destructive: true) { $0.confirmDeletion(chat) }
+                action("Восстановить".igpt, "arrow.uturn.backward") { $0.change(id) { $0.location = .inbox } },
+                action("Удалить навсегда".igpt, "trash", destructive: true) { $0.confirmDeletion(chat) }
             ])
         }
 
         var folders = library.folders.map { name in
             action(name, item.folder == name ? "checkmark" : "folder") { $0.change(id) { $0.folder = name } }
         }
-        folders.append(action("Новая папка", "folder.badge.plus") { $0.enterName(chat, folder: true) })
+        folders.append(action("Новая папка".igpt, "folder.badge.plus") { $0.enterName(chat, folder: true) })
         if item.folder != nil {
-            folders.append(action("Убрать из папки", "folder.badge.minus") { $0.change(id) { $0.folder = nil } })
+            folders.append(action("Убрать из папки".igpt, "folder.badge.minus") { $0.change(id) { $0.folder = nil } })
         }
         let archived = item.location == .archive
         let formats = ChatExport.allCases.map { format in
             action(format == .md ? "Markdown" : format.rawValue.uppercased(), "doc") { $0.export(chat, as: format) }
         }
         return UIMenu(children: [
-            action(item.pinned ? "Открепить" : "Закрепить", item.pinned ? "pin.slash" : "pin") {
+            action(item.pinned ? "Открепить".igpt : "Закрепить".igpt, item.pinned ? "pin.slash" : "pin") {
                 $0.change(id) { $0.pinned.toggle() }
             },
-            action(item.favorite ? "Убрать из избранного" : "В избранное", item.favorite ? "star.slash" : "star") {
+            action(item.favorite ? "Убрать из избранного".igpt : "В избранное".igpt, item.favorite ? "star.slash" : "star") {
                 $0.change(id) { $0.favorite.toggle() }
             },
-            action("Переименовать", "pencil") { $0.enterName(chat, folder: false) },
-            UIMenu(title: "Переместить в папку", image: UIImage(systemName: "folder"), children: folders),
-            UIMenu(title: "Экспорт", image: UIImage(systemName: "square.and.arrow.up"), children: formats),
-            action(archived ? "Вернуть из архива" : "В архив", "archivebox") {
+            action("Настроить проект".igpt, "folder.badge.gearshape") { controller in
+                guard let name = item.folder, let history = controller.history else {
+                    controller.enterName(chat, folder: true)
+                    return
+                }
+                do {
+                    let page = try WorkspaceEditor(history: history, folder: name)
+                    controller.navigationController?.pushViewController(page, animated: true)
+                } catch { controller.showError("Не удалось открыть проект.".igpt) }
+            },
+            action("Переименовать".igpt, "pencil") { $0.enterName(chat, folder: false) },
+            UIMenu(title: "Переместить в папку".igpt, image: UIImage(systemName: "folder"), children: folders),
+            UIMenu(title: "Экспорт".igpt, image: UIImage(systemName: "square.and.arrow.up"), children: formats),
+            action(archived ? "Вернуть из архива".igpt : "В архив".igpt, "archivebox") {
                 $0.change(id) { $0.location = archived ? .inbox : .archive }
             },
-            action("В корзину", "trash", destructive: true) { $0.change(id) { $0.location = .trash } }
+            action("В корзину".igpt, "trash", destructive: true) { $0.change(id) { $0.location = .trash } }
         ])
     }
 
     func enterName(_ chat: ChatRecord.Summary, folder: Bool) {
-        let dialog = UIAlertController(title: folder ? "Новая папка" : "Название чата", message: nil, preferredStyle: .alert)
+        let dialog = UIAlertController(title: folder ? "Новая папка".igpt : "Название чата".igpt, message: nil, preferredStyle: .alert)
         let title = library[chat.id].title ?? chat.title
         dialog.addTextField {
-            $0.placeholder = "Название"
+            $0.placeholder = "Название".igpt
             if !folder { $0.text = title }
         }
-        dialog.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-        dialog.addAction(UIAlertAction(title: "Сохранить", style: .default) { [weak self, weak dialog] _ in
+        dialog.addAction(UIAlertAction(title: "Отмена".igpt, style: .cancel))
+        dialog.addAction(UIAlertAction(title: "Сохранить".igpt, style: .default) { [weak self, weak dialog] _ in
             guard let text = dialog?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !text.isEmpty else { return }
             let name = String(text.prefix(80))
             self?.change(chat.id) {
                 if folder { $0.folder = name } else { $0.title = name }
             }
+            if folder, let self, let history = self.history, self.library[chat.id].folder == name {
+                do {
+                    let page = try WorkspaceEditor(history: history, folder: name)
+                    self.navigationController?.pushViewController(page, animated: true)
+                } catch { self.showError("Не удалось открыть проект.".igpt) }
+            }
         })
         presenter.present(dialog, animated: true)
     }
 
     func confirmRestore(_ id: UUID) {
-        let alert = UIAlertController(title: "Восстановить чат?", message: "Чат вернётся в основной список.", preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Восстановить", style: .default) { [weak self] _ in
+        let alert = UIAlertController(title: "Восстановить чат?".igpt, message: "Чат вернётся в основной список.".igpt, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Отмена".igpt, style: .cancel))
+        alert.addAction(UIAlertAction(title: "Восстановить".igpt, style: .default) { [weak self] _ in
             self?.change(id) { $0.location = .inbox }
         })
         presenter.present(alert, animated: true)
@@ -392,10 +423,10 @@ private extension ChatListViewController {
     func confirmDeletion(_ chat: ChatRecord.Summary) {
         guard let history else { return }
         let id = chat.id
-        let alert = UIAlertController(title: "Удалить чат навсегда?",
-            message: "Переписка, все варианты, вложения и черновик будут удалены с устройства.", preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Удалить", style: .destructive) { [weak self] _ in
+        let alert = UIAlertController(title: "Удалить чат навсегда?".igpt,
+            message: "Переписка, все варианты, вложения и черновик будут удалены с устройства.".igpt, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Отмена".igpt, style: .cancel))
+        alert.addAction(UIAlertAction(title: "Удалить".igpt, style: .destructive) { [weak self] _ in
             guard let self, self.library[id].location == .trash else { return }
             self.auth.sessions.active(id, account: history.clientID)?.stop()
             do {
@@ -403,7 +434,7 @@ private extension ChatListViewController {
                 self.library.forget(id)
                 try history.saveLibrary(self.library)
                 self.refreshList()
-            } catch { self.showError("Не удалось завершить удаление.") }
+            } catch { self.showError("Не удалось завершить удаление.".igpt) }
         })
         presenter.present(alert, animated: true)
     }
@@ -439,7 +470,7 @@ extension ChatListViewController: UIDocumentPickerDelegate {
             } catch {
                 try? FileManager.default.removeItem(at: folder)
                 self?.exportFolder = nil
-                self?.showError("Не удалось экспортировать чат.")
+                self?.showError("Не удалось экспортировать чат.".igpt)
             }
         }
     }
@@ -464,7 +495,7 @@ private extension ChatListViewController {
         let button = UIButton(configuration: .tinted())
         button.configuration?.image = UIImage(systemName: "tray.and.arrow.down")
         button.configuration?.imagePadding = 8
-        button.configuration?.title = "Импортировать · \(items.count)"
+        button.configuration?.title = String(format: "Импортировать · %@".igpt, String(describing: items.count))
         button.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 52)
         button.addTarget(self, action: #selector(importShared), for: .touchUpInside)
         tableView.tableHeaderView = button
@@ -473,28 +504,28 @@ private extension ChatListViewController {
     @objc func importShared() {
         guard let history, let inbox = try? ShareInbox.shared(),
               let url = try? inbox.pending().first else { updateInbox(); return }
-        let alert = UIAlertController(title: "Импортировать черновик?",
-                                      message: "Первый материал из очереди откроется в новом чате текущего аккаунта.",
+        let alert = UIAlertController(title: "Импортировать черновик?".igpt,
+                                      message: "Первый материал из очереди откроется в новом чате текущего аккаунта.".igpt,
                                       preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Открыть", style: .default) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: "Открыть".igpt, style: .default) { [weak self] _ in
             guard let self, self.history?.clientID == history.clientID else { return }
             do {
                 let draft = try inbox.read(url)
                 var chat = ChatRecord()
-                chat.summary.title = "Из «Поделиться»"
+                chat.summary.title = "Из «Поделиться»".igpt
                 try history.save(chat)
                 try history.saveDraft(draft, for: chat.summary.id)
                 let session = try ChatSession(chat: chat, history: history, auth: self.auth)
                 try FileManager.default.removeItem(at: url)
                 self.updateInbox()
                 self.open(session)
-            } catch { self.showError("Не удалось импортировать материал.") }
+            } catch { self.showError("Не удалось импортировать материал.".igpt) }
         })
-        alert.addAction(UIAlertAction(title: "Удалить из очереди", style: .destructive) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: "Удалить из очереди".igpt, style: .destructive) { [weak self] _ in
             do { try FileManager.default.removeItem(at: url); self?.updateInbox() }
-            catch { self?.showError("Не удалось удалить черновик.") }
+            catch { self?.showError("Не удалось удалить черновик.".igpt) }
         })
-        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Отмена".igpt, style: .cancel))
         presenter.present(alert, animated: true)
     }
 }

@@ -8,11 +8,11 @@ struct ChatLibrary: Codable {
 
         var title: String {
             switch self {
-            case .all: return "Чаты"
-            case .favorites: return "Избранное"
+            case .all: return "Чаты".igpt
+            case .favorites: return "Избранное".igpt
             case .folder(let name): return name
-            case .archive: return "Архив"
-            case .trash: return "Корзина"
+            case .archive: return "Архив".igpt
+            case .trash: return "Корзина".igpt
             }
         }
     }
@@ -25,6 +25,7 @@ struct ChatLibrary: Codable {
         var location = Location.inbox
     }
 
+    var projects: [String: UUID]?
     private var items: [UUID: Item] = [:]
     subscript(id: UUID) -> Item {
         get { items[id] ?? Item() }
@@ -32,7 +33,7 @@ struct ChatLibrary: Codable {
     }
 
     var folders: [String] {
-        Set(items.values.compactMap(\.folder)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        Set(items.values.compactMap(\.folder) + (projects?.keys.map { $0 } ?? [])).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     mutating func forget(_ id: UUID) { items[id] = nil }

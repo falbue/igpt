@@ -21,15 +21,17 @@ final class ChatIndex: UITableViewController, UISearchResultsUpdating {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = ["Поиск в чате", "Закладки", "Галерея и файлы"][section]
+        tableView.backgroundColor = groupedBackground
+        tableView.keyboardDismissMode = .interactive
+        title = ["Поиск в чате".igpt, "Закладки".igpt, "Галерея и файлы".igpt][section]
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(close))
         search.searchResultsUpdater = self
         search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = "Поиск"
+        search.searchBar.placeholder = "Поиск".igpt
         navigationItem.searchController = search
         navigationItem.hidesSearchBarWhenScrolling = false
         definesPresentationContext = true
-        tableView.backgroundView = notice("Загрузка…")
+        tableView.backgroundView = notice("Загрузка…".igpt)
         let record = snapshot
         let mode = section
         Task {
@@ -50,7 +52,7 @@ final class ChatIndex: UITableViewController, UISearchResultsUpdating {
                             }
                         } else if mode == 0 || message.bookmarked == true {
                             let names = message.supportedAttachments.map(\.name)
-                            rows.append(Row(index: i, title: message.role == .user ? "Моё сообщение" : "Ответ",
+                            rows.append(Row(index: i, title: message.role == .user ? "Моё сообщение".igpt : "Ответ".igpt,
                                             text: ([message.text] + names).joined(separator: "\n")))
                         }
                     }
@@ -59,7 +61,7 @@ final class ChatIndex: UITableViewController, UISearchResultsUpdating {
                 pages = result.0
                 rows = result.1
                 updateSearchResults(for: search)
-            } catch { tableView.backgroundView = notice("Не удалось открыть историю") }
+            } catch { tableView.backgroundView = notice("Не удалось открыть историю".igpt) }
         }
     }
 
@@ -75,7 +77,7 @@ final class ChatIndex: UITableViewController, UISearchResultsUpdating {
     func updateSearchResults(for searchController: UISearchController) {
         let query = search.searchBar.text ?? ""
         visible = rows.filter { query.isEmpty || $0.text.localizedStandardContains(query) || $0.title.localizedStandardContains(query) }
-        tableView.backgroundView = visible.isEmpty ? notice("Ничего не найдено") : nil
+        tableView.backgroundView = visible.isEmpty ? notice("Ничего не найдено".igpt) : nil
         tableView.reloadData()
     }
 
@@ -205,7 +207,7 @@ final class RemotePicture: UIStackView {
         let button = UIButton(configuration: .tinted())
         button.configuration?.image = UIImage(systemName: "photo")
         button.configuration?.imagePadding = 6
-        button.configuration?.title = "Показать · " + (url.host ?? "")
+        button.configuration?.title = "Показать · ".igpt + (url.host ?? "")
         button.configuration?.titleLineBreakMode = .byTruncatingMiddle
         let buttonHeight = button.heightAnchor.constraint(equalToConstant: 44)
         buttonHeight.priority = .defaultHigh
@@ -235,12 +237,13 @@ final class RemotePicture: UIStackView {
                     }
                 } catch {
                     button?.configuration?.showsActivityIndicator = false
-                    button?.configuration?.title = "Повторить · " + (url.host ?? "")
+                    button?.configuration?.title = "Повторить · ".igpt + (url.host ?? "")
                     button?.isEnabled = true
                 }
             }
         }, for: .touchUpInside)
     }
-    required init(coder: NSCoder) { fatalError() }
+    @available(*, unavailable)
+    required init(coder: NSCoder) { super.init(frame: .zero) }
     deinit { fetch?.cancel() }
 }

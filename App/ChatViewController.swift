@@ -1,3 +1,4 @@
+import Network
 import PhotosUI
 import UniformTypeIdentifiers
 import UIKit
@@ -7,7 +8,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private let session: ChatSession
     private let customTitle: String?
     var isTemporary: Bool { history.temporary }
-    private var chatTitle: String { history.temporary ? "Временный чат" : (customTitle ?? chat.summary.title) }
+    private var chatTitle: String { history.temporary ? "Временный чат".igpt : (customTitle ?? chat.summary.title) }
     private var chat: ChatRecord {
         get { session.chat }
         set { session.chat = newValue }
@@ -21,10 +22,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private let jump = UIButton(type: .system)
     private var draftSave: Task<Void, Never>?
     private var draftDirty = false
+    private var lastSave: TimeInterval = 0
+    private var connectivity: NWPathMonitor?
+    private var lostNetwork = false
+    deinit { connectivity?.cancel() }
     private let auth: ChatGPTAuth
     private let table = UITableView()
     private let composer = UITextView()
-    private let placeholder = bodyLabel("Сообщение")
+    private let placeholder = bodyLabel("Сообщение".igpt)
     private let status = bodyLabel()
     private let speech = ChatSpeech()
     private let stopReading = UIButton(type: .system)
@@ -68,16 +73,19 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     override func viewDidLoad() {
         super.viewDidLoad()
         title = chatTitle
+        if let index = try? history.library(), let folder = index[chat.summary.id].folder, index.projects?[folder] != nil {
+            navigationItem.prompt = "▣ " + folder
+        }
         navigationItem.largeTitleDisplayMode = .never
-        modelButton.accessibilityLabel = "Модель чата"
-        instructionsButton.accessibilityLabel = "Роль и инструкции чата"
+        modelButton.accessibilityLabel = "Модель чата".igpt
+        instructionsButton.accessibilityLabel = "Роль и инструкции чата".igpt
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: [
-            UIAction(title: "Найти в чате", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.showIndex(0) },
-            UIAction(title: "Закладки", image: UIImage(systemName: "bookmark")) { [weak self] _ in self?.showIndex(1) },
-            UIAction(title: "Галерея и файлы", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in self?.showIndex(2) },
-            UIAction(title: "Промпты", image: UIImage(systemName: "text.bubble")) { [weak self] _ in self?.prompts() }
+            UIAction(title: "Найти в чате".igpt, image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.showIndex(0) },
+            UIAction(title: "Закладки".igpt, image: UIImage(systemName: "bookmark")) { [weak self] _ in self?.showIndex(1) },
+            UIAction(title: "Галерея и файлы".igpt, image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in self?.showIndex(2) },
+            UIAction(title: "Промпты".igpt, image: UIImage(systemName: "text.bubble")) { [weak self] _ in self?.prompts() }
         ]))
-        more.accessibilityLabel = "Меню чата"
+        more.accessibilityLabel = "Меню чата".igpt
         navigationItem.rightBarButtonItems = [more, modelButton, instructionsButton]
         view.backgroundColor = appBackground
         table.backgroundColor = .clear
@@ -103,35 +111,35 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         composer.layer.cornerRadius = 16
         composer.layer.cornerCurve = .continuous
         composer.textContainerInset = UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
-        composer.accessibilityLabel = "Сообщение"
+        composer.accessibilityLabel = "Сообщение".igpt
         composer.delegate = self
-        if history.temporary { placeholder.text = "Без сохранения истории" }
+        if history.temporary { placeholder.text = "Без сохранения истории".igpt }
         placeholder.textColor = .secondaryLabel
         placeholder.isAccessibilityElement = false
         placeholder.isUserInteractionEnabled = false
 
-        configure(stopReading, "Остановить чтение", action: #selector(stopSpeech))
+        configure(stopReading, "Остановить чтение".igpt, action: #selector(stopSpeech))
         stopReading.isHidden = true
         speech.onChange = { [weak self] reading in self?.stopReading.isHidden = !reading }
         NotificationCenter.default.addObserver(speech, selector: #selector(ChatSpeech.stop),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
-        configure(submit, "Отправить", action: #selector(sendOrStop))
-        configure(resumeButton, "Продолжить ответ", action: #selector(continueResponse))
-        configure(retry, "Повторить запрос", action: #selector(retryResponse))
-        configure(reloadModels, "Повторить подключение", action: #selector(loadModels))
-        configure(limits, "Лимиты в ChatGPT", action: #selector(openLimits))
+        configure(submit, "Отправить".igpt, action: #selector(sendOrStop))
+        configure(resumeButton, "Продолжить ответ".igpt, action: #selector(continueResponse))
+        configure(retry, "Повторить запрос".igpt, action: #selector(retryResponse))
+        configure(reloadModels, "Повторить подключение".igpt, action: #selector(loadModels))
+        configure(limits, "Лимиты в ChatGPT".igpt, action: #selector(openLimits))
         status.font = .preferredFont(forTextStyle: .footnote)
         status.textColor = .secondaryLabel
 
         attachmentButton.setImage(UIImage(systemName: "paperclip"), for: .normal)
-        attachmentButton.accessibilityLabel = "Прикрепить"
+        attachmentButton.accessibilityLabel = "Прикрепить".igpt
         attachmentButton.showsMenuAsPrimaryAction = true
         attachmentButton.menu = UIMenu(children: [
-            UIAction(title: "Фото", image: UIImage(systemName: "photo")) { [weak self] _ in self?.pickPhoto() },
-            UIAction(title: "Текст с фото", image: UIImage(systemName: "text.viewfinder")) { [weak self] _ in
+            UIAction(title: "Фото".igpt, image: UIImage(systemName: "photo")) { [weak self] _ in self?.pickPhoto() },
+            UIAction(title: "Текст с фото".igpt, image: UIImage(systemName: "text.viewfinder")) { [weak self] _ in
                 self?.pickPhoto(recognize: true)
             },
-            UIAction(title: "Файл", image: UIImage(systemName: "doc")) { [weak self] _ in self?.pickFile() }
+            UIAction(title: "Файл".igpt, image: UIImage(systemName: "doc")) { [weak self] _ in self?.pickFile() }
         ])
         attachmentList.axis = .vertical
         attachmentList.spacing = 2
@@ -185,7 +193,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         jump.configuration = .filled()
         jump.configuration?.cornerStyle = .capsule
         jump.configuration?.image = UIImage(systemName: "arrow.down")
-        jump.accessibilityLabel = "К последнему сообщению"
+        jump.accessibilityLabel = "К последнему сообщению".igpt
         jump.translatesAutoresizingMaskIntoConstraints = false
         jump.isHidden = true
         jump.addTarget(self, action: #selector(scrollToLast), for: .touchUpInside)
@@ -198,6 +206,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         ])
         NotificationCenter.default.addObserver(self, selector: #selector(saveDraft),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(returnedToApp),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
         composer.text = session.draft.text
         refreshAttachmentList()
         displayedDraft = session.partial
@@ -251,15 +261,20 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         do {
             try history.saveDraft(session.draft, for: chat.summary.id)
             draftDirty = false
-        } catch { setStatus("Не удалось сохранить черновик.") }
+            lastSave = ProcessInfo.processInfo.systemUptime
+        } catch { setStatus("Не удалось сохранить черновик.".igpt) }
     }
 
     private func draftChanged() {
         session.draft.text = composer.text ?? ""
         draftDirty = true
         draftSave?.cancel()
+        if ProcessInfo.processInfo.systemUptime - lastSave > 2 {
+            saveDraft()
+            return
+        }
         draftSave = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 900_000_000) } catch { return }
+            do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
             self?.saveDraft()
         }
     }
@@ -277,7 +292,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     @objc private func loadModels() {
         guard catalogTask == nil else { return }
-        setStatus("Подключение к ChatGPT…")
+        connectivity?.cancel()
+        connectivity = nil
+        setStatus("Подключение к ChatGPT…".igpt)
         catalogTask = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -298,7 +315,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 activeModel = model
                 updateModelMenu()
                 chat.model = model?.selectionID
-                setStatus(model == nil ? "Подписка не вернула доступных моделей." : nil)
+                setStatus(model == nil ? "Подписка не вернула доступных моделей.".igpt : nil)
             } catch {
                 show(error)
             }
@@ -324,7 +341,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let image = UIImage(systemName: generating ? "stop.fill" : "arrow.up.circle.fill",
                             withConfiguration: UIImage.SymbolConfiguration(textStyle: .title2))
         submit.setImage(image, for: .normal)
-        submit.accessibilityLabel = generating ? "Остановить ответ" : "Отправить"
+        submit.accessibilityLabel = generating ? "Остановить ответ".igpt : "Отправить".igpt
         submit.isEnabled = generating || (available && !attachmentImport && (!typedMessage.isEmpty || !attachments.isEmpty))
         attachmentButton.isEnabled = !generating && !attachmentImport && attachments.count < ChatAttachment.maxPerMessage
         for tool in photoTools { tool.isEnabled = attachmentButton.isEnabled }
@@ -352,7 +369,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     private func updateModelMenu() {
-        let title = activeModel?.title ?? "Модель чата"
+        let title = activeModel?.title ?? "Модель чата".igpt
         modelButton.accessibilityValue = activeModel?.title
         modelButton.menu = UIMenu(title: title, children: models.map { model in
             UIAction(title: model.title, state: model.selectionID == activeModel?.selectionID ? .on : .off) { [weak self] _ in
@@ -393,7 +410,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         attachmentImport = true
         updateControls()
         let scan = recognizePhoto
-        if scan { setStatus("Распознавание текста…") }
+        if scan { setStatus("Распознавание текста…".igpt) }
         let name = provider.suggestedName
         provider.loadFileRepresentation(forTypeIdentifier: type) { [weak self] url, error in
             let result = Result {
@@ -430,8 +447,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             draftChanged()
             saveDraft()
             setStatus(nil)
-        case .success: setStatus("На фото не найден текст.")
-        case .failure: setStatus("Не удалось распознать текст на фото.")
+        case .success: setStatus("На фото не найден текст.".igpt)
+        case .failure: setStatus("Не удалось распознать текст на фото.".igpt)
         }
     }
 
@@ -444,7 +461,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             let prefixBytes = chat.earlier?.reduce(0) { $0 + $1.attachmentBytes } ?? 0
             let total = existing.reduce(attachment.data.count + prefixBytes) { $0 + $1.data.count }
             guard attachments.count < ChatAttachment.maxPerMessage, total <= ChatAttachment.maxConversationBytes else {
-                setStatus("Достигнут лимит вложений. Удалите вложение из черновика или создайте новый чат.")
+                setStatus("Достигнут лимит вложений. Удалите вложение из черновика или создайте новый чат.".igpt)
                 return
             }
             attachments.append(attachment)
@@ -474,7 +491,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 self.updateControls()
             })
             remove.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
-            remove.accessibilityLabel = "Удалить \(attachment.name)"
+            remove.accessibilityLabel = String(format: "Удалить %@".igpt, String(describing: attachment.name))
             remove.widthAnchor.constraint(equalToConstant: 44).isActive = true
             remove.heightAnchor.constraint(equalToConstant: 44).isActive = true
             let row = UIStackView(arrangedSubviews: [label, remove])
@@ -523,9 +540,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     private func startResponse(model: ChatModel, replacing index: Int? = nil, previous: ChatRecord? = nil) {
         ChatPreferences.feedback()
-        setStatus("Ожидание ответа…")
+        setStatus("Ожидание ответа…".igpt)
         displayedDraft = ""
         lastRender = 0
+        connectivity?.cancel()
+        connectivity = nil
         session.start(model, replacing: index, previous: previous)
         updateControls()
         updateMessages(follow: true)
@@ -543,17 +562,22 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             refreshAttachmentList()
             show(error)
         } else {
-            setStatus(stopped ? "Ответ остановлен." : nil)
+            setStatus(stopped ? "Ответ остановлен.".igpt : nil)
         }
         updateControls()
         updateMessages(follow: follow && ChatPreferences.followsResponse)
     }
 
+    @objc private func returnedToApp() {
+        if session.generating { receive() }
+    }
+
     private func receive() {
         guard pendingRender == nil else { return }
-        guard viewIfLoaded?.window != nil else { return }
+        guard viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
         let slow = ProcessInfo.processInfo.isLowPowerModeEnabled || displayedDraft.utf8.count > 4000
-        let interval = ChatPreferences.hot ? 1.0 : (slow ? 0.5 : 0.25)
+            || ProcessInfo.processInfo.thermalState == .fair
+        let interval = (ChatPreferences.hot || displayedDraft.utf8.count > 16000) ? 1.0 : (slow ? 0.5 : 0.25)
         let delay = interval - (ProcessInfo.processInfo.systemUptime - lastRender)
         if delay <= 0 {
             renderDraft()
@@ -601,13 +625,36 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             title = chatTitle
             return true
         } catch {
-            setStatus("Не удалось сохранить изменения чата.")
+            setStatus("Не удалось сохранить изменения чата.".igpt)
             return false
         }
     }
 
     private func show(_ error: Error) {
-        let message = (error as? LocalizedError)?.errorDescription ?? "Не удалось выполнить запрос."
+        Diagnostics.record(error)
+        if let issue = error as? AuthIssue, case .network = issue {
+            connectivity?.cancel()
+            let monitor = NWPathMonitor()
+            connectivity = monitor
+            lostNetwork = false
+            monitor.pathUpdateHandler = { [weak self, weak monitor] path in
+                DispatchQueue.main.async {
+                    guard let self, let monitor, self.connectivity === monitor else { return }
+                    guard path.status == .satisfied else { self.lostNetwork = true; return }
+                    monitor.cancel()
+                    self.connectivity = nil
+                    if self.activeModel == nil && self.lostNetwork {
+                        self.loadModels()
+                    } else if self.activeModel == nil {
+                        self.setStatus("Сеть доступна. Повторите подключение.".igpt)
+                    } else if !self.session.generating {
+                        self.setStatus("Сеть доступна. Можно повторить запрос.".igpt)
+                    }
+                }
+            }
+            monitor.start(queue: DispatchQueue(label: "igpt.reconnect"))
+        }
+        let message = (error as? LocalizedError)?.errorDescription ?? "Не удалось выполнить запрос.".igpt
         setStatus(message)
         let issue = (error as? ChatServiceFailure)?.issue ?? error
         if (issue as? ChatResponseIssue) == .usageLimit { limits.isHidden = false }
@@ -634,7 +681,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private func changeMessage(at index: Int) {
         guard !session.generating, chat.messages.indices.contains(index) else { return }
         guard let model = activeModel else {
-            setStatus("Для нового ответа подключитесь к ChatGPT.")
+            setStatus("Для нового ответа подключитесь к ChatGPT.".igpt)
             return
         }
         let message = chat.messages[index]
@@ -676,6 +723,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         updateHeader()
         table.reloadData()
         let count = chat.messages.count + (displayedDraft.isEmpty ? 0 : 1)
+        if count == 0 && !session.generating {
+            table.backgroundView = StartView(title: isTemporary ? "Временный чат".igpt : "Чем помочь?".igpt,
+                detail: isTemporary ? "Диалог исчезнет при выходе.".igpt : "Введите / для выбора промпта или начните с вопроса.".igpt,
+                button: "Выбрать промпт".igpt) { [weak self] in self?.prompts() }
+        } else { table.backgroundView = nil }
         if follow, count > 0, view.window != nil {
             table.layoutIfNeeded()
             table.scrollToRow(at: IndexPath(row: count - 1, section: 0), at: .bottom, animated: false)
@@ -714,7 +766,7 @@ private extension ChatViewController {
         let text = typedMessage
         let files = attachments
         guard !session.generating, !text.isEmpty || !files.isEmpty else {
-            estimate.text = hot ? "Экономия при нагреве" : nil
+            estimate.text = hot ? "Экономия при нагреве".igpt : nil
             estimate.isHidden = !hot
             return
         }
@@ -727,16 +779,17 @@ private extension ChatViewController {
                 let draft = ChatMessage(role: .user, text: text, attachments: files)
                 if self?.historyEstimate == nil {
                     let instructions = ChatInstructions.general(for: account).resolved(with: snapshot.instructions)
-                    let request = try await context.request(chat: snapshot, model: "", effort: nil,
+                    let request = try await self?.history.prepare(context, chat: snapshot, model: "", effort: nil,
                                                             instructions: instructions, draft: draft)
                     try Task.checkCancellation()
-                    self?.historyEstimate = ChatEstimate(request, excludingDraft: true)
+                    guard let request else { return }
+                    self?.historyEstimate = ChatEstimate(request, excludingDraft: true, draftFiles: files.count)
                 }
                 guard let base = self?.historyEstimate else { return }
                 let result = ChatEstimate(history: base, draft: draft)
-                let media = result.hasMedia ? " · фото/PDF условно" : ""
-                let mode = hot ? " · экономия при нагреве" : ""
-                self?.estimate.text = "≈ \(result.tokens.formatted()) токенов на входе" + media + mode
+                let media = result.hasMedia ? " · фото/PDF условно".igpt : ""
+                let mode = hot ? " · экономия при нагреве".igpt : ""
+                self?.estimate.text = String(format: "≈ %@ токенов на входе".igpt, String(describing: result.tokens.formatted())) + media + mode
                 self?.estimate.isHidden = false
             } catch {
                 if !Task.isCancelled { self?.estimate.isHidden = true }
@@ -750,7 +803,7 @@ private extension ChatViewController {
             return
         }
         earlierButton.frame = CGRect(x: 0, y: 0, width: table.bounds.width, height: 48)
-        earlierButton.setTitle(paging ? "Загрузка…" : "Загрузить предыдущие сообщения", for: .normal)
+        earlierButton.setTitle(paging ? "Загрузка…".igpt : "Загрузить предыдущие сообщения".igpt, for: .normal)
         earlierButton.isEnabled = !paging
         if table.tableHeaderView == nil { table.tableHeaderView = earlierButton }
     }
@@ -776,7 +829,7 @@ private extension ChatViewController {
             } catch {
                 self?.paging = false
                 self?.updateHeader()
-                self?.setStatus("Не удалось загрузить предыдущие сообщения.")
+                self?.setStatus("Не удалось загрузить предыдущие сообщения.".igpt)
             }
         }
     }
@@ -822,7 +875,7 @@ extension ChatViewController {
         guard chat.messages.indices.contains(path.row) else { return nil }
         let text = chat.messages[path.row].text
         guard !text.isEmpty else { return nil }
-        let reply = UIContextualAction(style: .normal, title: "Ответить") { [weak self] _, _, done in
+        let reply = UIContextualAction(style: .normal, title: "Ответить".igpt) { [weak self] _, _, done in
             done(true)
             self?.quote(text)
         }
@@ -834,7 +887,7 @@ extension ChatViewController {
     private func messageMenu(_ index: Int) -> UIMenu {
         let message = chat.messages[index]
         let marked = message.bookmarked == true
-        let mark = UIAction(title: marked ? "Убрать закладку" : "В закладки", image: UIImage(systemName: "bookmark"),
+        let mark = UIAction(title: marked ? "Убрать закладку".igpt : "В закладки".igpt, image: UIImage(systemName: "bookmark"),
                             attributes: session.generating ? .disabled : []) { [weak self] _ in
             guard let self, !self.session.generating, !self.paging, self.chat.messages.indices.contains(index),
                   self.chat.messages[index].text == message.text else { return }
@@ -842,7 +895,7 @@ extension ChatViewController {
             copy.messages[index].bookmarked = marked ? nil : true
             if self.save(copy) { self.updateMessages(follow: false) }
         }
-        let branch = UIAction(title: isTemporary ? "Новый временный чат отсюда" : "Новый чат отсюда",
+        let branch = UIAction(title: isTemporary ? "Новый временный чат отсюда".igpt : "Новый чат отсюда".igpt,
                               image: UIImage(systemName: "arrow.triangle.branch")) { [weak self] _ in
             guard let self, self.chat.messages.indices.contains(index), self.chat.messages[index].text == message.text else { return }
             let snapshot = self.chat
@@ -854,10 +907,10 @@ extension ChatViewController {
                     let next = try ChatSession(chat: copy, history: self.history, auth: self.auth)
                     let page = ChatViewController(session: next, auth: self.auth, customTitle: nil)
                     self.navigationController?.pushViewController(page, animated: true)
-                } catch { self?.setStatus("Не удалось создать ветку.") }
+                } catch { self?.setStatus("Не удалось создать ветку.".igpt) }
             }
         }
-        let reply = UIAction(title: "Ответить", image: UIImage(systemName: "arrowshape.turn.up.left"),
+        let reply = UIAction(title: "Ответить".igpt, image: UIImage(systemName: "arrowshape.turn.up.left"),
                              attributes: message.text.isEmpty ? .disabled : []) { [weak self] _ in self?.quote(message.text) }
         return UIMenu(children: [reply, mark, branch])
     }

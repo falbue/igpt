@@ -8,7 +8,7 @@ final class AppLock {
     static func configure(enabled: Bool) async throws {
         let context = LAContext()
         let policy: LAPolicy = enabled ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication
-        let reason = enabled ? "Включить блокировку igpt" : "Выключить блокировку igpt"
+        let reason = enabled ? "Включить блокировку igpt".igpt : "Выключить блокировку igpt".igpt
         if try await context.evaluatePolicy(policy, localizedReason: reason) {
             UserDefaults.standard.set(enabled, forKey: "privacy.requireAuthentication")
         }
@@ -37,7 +37,7 @@ final class AppLock {
         })
         button.configuration?.image = UIImage(systemName: "lock.fill")
         button.configuration?.imagePadding = 8
-        button.configuration?.title = "Разблокировать igpt"
+        button.configuration?.title = "Разблокировать igpt".igpt
         button.translatesAutoresizingMaskIntoConstraints = false
         screen.view.addSubview(button)
         NSLayoutConstraint.activate([
@@ -79,7 +79,7 @@ final class AppLock {
         authentication = context
         Task {
             let success = try? await context.evaluatePolicy(.deviceOwnerAuthentication,
-                                                            localizedReason: "Открыть чаты igpt")
+                                                            localizedReason: "Открыть чаты igpt".igpt)
             guard authentication === context else { return }
             authentication = nil
             guard success == true, UIApplication.shared.applicationState != .background else { return }

@@ -6,19 +6,19 @@ struct ChatInstructions: Codable, Equatable {
 
         var title: String {
             switch self {
-            case .standard: return "Без роли"
-            case .programmer: return "Программист"
-            case .translator: return "Переводчик"
-            case .teacher: return "Преподаватель"
+            case .standard: return "Без роли".igpt
+            case .programmer: return "Программист".igpt
+            case .translator: return "Переводчик".igpt
+            case .teacher: return "Преподаватель".igpt
             }
         }
 
         var prompt: String {
             switch self {
             case .standard: return ""
-            case .programmer: return "Отвечай как программист. Предлагай рабочий код, объясняй важные решения и показывай, как проверить результат."
-            case .translator: return "Переводи текст на запрошенный язык, сохраняя смысл, тон и форматирование. Если язык неясен, уточни его. По умолчанию возвращай только перевод."
-            case .teacher: return "Объясняй как преподаватель. Учитывай уровень собеседника, разбирай сложные идеи по шагам и приводи примеры."
+            case .programmer: return "Отвечай как программист. Предлагай рабочий код, объясняй важные решения и показывай, как проверить результат.".igpt
+            case .translator: return "Переводи текст на запрошенный язык, сохраняя смысл, тон и форматирование. Если язык неясен, уточни его. По умолчанию возвращай только перевод.".igpt
+            case .teacher: return "Объясняй как преподаватель. Учитывай уровень собеседника, разбирай сложные идеи по шагам и приводи примеры.".igpt
             }
         }
     }

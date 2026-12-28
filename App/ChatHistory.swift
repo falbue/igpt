@@ -34,7 +34,7 @@ struct ChatMessage: Codable {
     var continuation: ChatMessage? {
         guard role == .assistant, interrupted, !text.isEmpty else { return nil }
         return ChatMessage(role: .user, text: Self.quotation(String(text.suffix(1600))) +
-            "Продолжи прерванный ответ с места остановки, не повторяя написанное.")
+            "Продолжи прерванный ответ с места остановки, не повторяя написанное.".igpt)
     }
 
     // Keep reading history created in 0.3.0 without sending its old recordings.
@@ -48,7 +48,7 @@ struct ChatRecord: Codable {
         var updatedAt: Date
     }
 
-    var summary = Summary(id: UUID(), title: "Новый чат", updatedAt: Date())
+    var summary = Summary(id: UUID(), title: "Новый чат".igpt, updatedAt: Date())
     var model: String?
     var instructions: ChatInstructions?
     var messages: [ChatMessage] = []
@@ -117,7 +117,7 @@ struct ChatRecord: Codable {
         try copy.expand()
         copy.versions = nil
         for i in copy.messages.indices { copy.messages[i].group = nil }
-        copy.summary = Summary(id: UUID(), title: "Ветка · " + summary.title, updatedAt: Date())
+        copy.summary = Summary(id: UUID(), title: "Ветка · ".igpt + summary.title, updatedAt: Date())
         try copy.pack()
         return copy
     }
@@ -157,7 +157,7 @@ struct ChatRecord: Codable {
     mutating func add(_ message: ChatMessage) {
         if earlier == nil && messages.isEmpty && message.role == .user {
             let text = message.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            summary.title = String((text.isEmpty ? message.attachments?.first?.name ?? "Новый чат" : text).prefix(64))
+            summary.title = String((text.isEmpty ? message.attachments?.first?.name ?? "Новый чат".igpt : text).prefix(64))
         }
         messages.append(message)
         summary.updatedAt = Date()
@@ -245,4 +245,8 @@ struct ChatHistory {
     func file(for id: UUID) -> URL {
         directory.appendingPathComponent(id.uuidString).appendingPathExtension("json")
     }
+}
+
+extension String {
+    var igpt: String { NSLocalizedString(self, comment: "") }
 }

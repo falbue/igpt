@@ -10,11 +10,11 @@ enum ChatExport: String, CaseIterable {
     func transcript(_ chat: ChatRecord, title: String) -> String {
         var sections = [self == .md ? "# " + title : title]
         for message in chat.messages {
-            var heading = message.role == .user ? "Вы" : "ChatGPT"
-            if message.interrupted { heading += " (ответ прерван)" }
+            var heading = message.role == .user ? "Вы".igpt : "ChatGPT"
+            if message.interrupted { heading += " (ответ прерван)".igpt }
             if self == .md { heading = "## " + heading }
             var parts = [heading, message.text]
-            for file in message.supportedAttachments { parts.append("Вложение: " + file.name) }
+            for file in message.supportedAttachments { parts.append("Вложение: ".igpt + file.name) }
             sections.append(parts.filter { !$0.isEmpty }.joined(separator: "\n\n"))
         }
         return sections.joined(separator: "\n\n") + "\n"

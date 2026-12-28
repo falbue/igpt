@@ -3,6 +3,7 @@ import Foundation
 struct ChatContext {
     let previousTurns: Int?
     let shorten: Bool
+    var digest = false
     static let depths = [0, 1, 3, 6, 12, 24, 48, -1]
     static let budget = 6000
 
@@ -11,7 +12,7 @@ struct ChatContext {
         let legacy = defaults.object(forKey: "chat.compactContext") as? Bool ?? true
         let depth = defaults.object(forKey: "chat.depth") as? Int ?? (legacy ? 6 : -1)
         let shorten = defaults.object(forKey: "chat.shorten") as? Bool ?? legacy
-        return ChatContext(previousTurns: depth < 0 ? nil : depth, shorten: shorten)
+        return ChatContext(previousTurns: depth < 0 ? nil : depth, shorten: shorten, digest: defaults.bool(forKey: "chat.digest"))
     }
 
     // Work on a snapshot. Older pages are decoded only if they can enter the request.
@@ -23,6 +24,8 @@ struct ChatContext {
         var tokens = 0
         var selected: [ChatMessage] = []
         var pending: [ChatMessage] = []
+        var excerpts: [String] = []
+        var summarizing = false
         var pages = chat.earlier ?? []
         outer: while true {
             for message in messages.reversed() {
@@ -31,7 +34,22 @@ struct ChatContext {
                 guard message.role == .user else { continue }
                 if shorten && turns > 0 {
                     let cost = pending.reduce(0) { $0 + ChatEstimate.cost($1.text, $1.supportedAttachments) }
-                    if tokens + cost > Self.budget { break outer }
+                    if summarizing || tokens + cost > Self.budget {
+                        guard digest else { break outer }
+                        summarizing = true
+                        // Only summarize turns inside the selected depth. Never include old files.
+                        for part in pending where !part.text.isEmpty {
+                            let text = part.text.prefix(600).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                            let first = text.prefix(while: { !".!?".contains($0) }).prefix(160)
+                            if !first.isEmpty {
+                                excerpts.append((part.role == .user ? "Q: " : "A: ") + first)
+                            }
+                        }
+                        pending.removeAll(keepingCapacity: true)
+                        turns += 1
+                        if excerpts.count >= 8 || previousTurns.map({ turns > $0 }) == true { break outer }
+                        continue
+                    }
                     tokens += cost
                 }
                 selected.append(contentsOf: pending)
@@ -42,6 +60,10 @@ struct ChatContext {
             try Task.checkCancellation()
             guard let page = pages.popLast() else { break }
             messages = try page.decode()
+        }
+        if !excerpts.isEmpty {
+            let text = "[Earlier conversation excerpts]\n" + excerpts.reversed().joined(separator: "\n")
+            selected.append(ChatMessage(role: .user, text: text))
         }
         return ChatResponseRequest(model: model, effort: effort, messages: selected.reversed(),
                                    instructions: instructions)
@@ -64,11 +86,13 @@ struct ChatEstimate {
         }
     }
 
-    init(_ request: ChatResponseRequest, excludingDraft: Bool = false) {
+    init(_ request: ChatResponseRequest, excludingDraft: Bool = false, draftFiles: Int = 0) {
         let messages = request.input.dropLast(excludingDraft ? 1 : 0)
         let overhead = ((request.instructions?.utf8.count ?? 0) + 3) / 4
-        tokens = messages.reduce(overhead) { $0 + Self.cost($1.text, $1.attachments) }
-        hasMedia = messages.contains { $0.attachments.contains { $0.kind == .image || $0.kind == .pdf } }
+        let shared = excludingDraft ? Array((request.input.last?.attachments ?? []).dropLast(draftFiles)) : []
+        let extra = shared.isEmpty ? 0 : Self.cost("", shared) - 4
+        tokens = messages.reduce(overhead + extra) { $0 + Self.cost($1.text, $1.attachments) }
+        hasMedia = shared.contains { $0.kind == .image || $0.kind == .pdf } || messages.contains { $0.attachments.contains { $0.kind == .image || $0.kind == .pdf } }
     }
 
     init(history: ChatEstimate, draft: ChatMessage) {

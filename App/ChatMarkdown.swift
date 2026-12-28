@@ -6,7 +6,7 @@ enum ChatMarkdown {
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     static func render(_ source: String, in stack: UIStackView, previous: inout [Markup]) {
-        let blocks = ChatSVG.blocks(ChatSVG.document(source) == nil ? ChatFormula.prepare(source) : source)
+        let blocks = ChatSVG.blocks(source)
         if blocks.isEmpty {
             for view in stack.arrangedSubviews { view.removeFromSuperview() }
             stack.addArrangedSubview(plain(source))
@@ -136,14 +136,14 @@ enum ChatMarkdown {
         let caption = UILabel()
         caption.font = .preferredFont(forTextStyle: .caption1)
         caption.textColor = .secondaryLabel
-        caption.text = language?.isEmpty == false ? language : "Код"
+        caption.text = language?.isEmpty == false ? language : "Код".igpt
         let copy = UIButton(type: .system, primaryAction: UIAction { _ in
             UIPasteboard.general.string = code
             ChatPreferences.feedback()
-            UIAccessibility.post(notification: .announcement, argument: "Код скопирован")
+            UIAccessibility.post(notification: .announcement, argument: "Код скопирован".igpt)
         })
         copy.setImage(UIImage(systemName: "doc.on.doc"), for: .normal)
-        copy.accessibilityLabel = "Скопировать блок кода"
+        copy.accessibilityLabel = "Скопировать блок кода".igpt
         copy.widthAnchor.constraint(equalToConstant: 44).isActive = true
         copy.heightAnchor.constraint(equalToConstant: 40).isActive = true
         body.addArrangedSubview(UIStackView(arrangedSubviews: [caption, copy]))
@@ -248,7 +248,7 @@ enum ChatMarkdown {
             case let link as Link: attributes[.link] = safeURL(link.destination)
             case let image as Markdown.Image:
                 attributes[.link] = safeURL(image.source)
-                if image.childCount == 0 { literal = "Изображение" }
+                if image.childCount == 0 { literal = "Изображение".igpt }
             case is SoftBreak: literal = " "
             case is LineBreak: literal = "\n"
             case let html as InlineHTML: literal = html.rawHTML
@@ -332,7 +332,7 @@ private final class ChatLinkInteraction: NSObject, UITextViewDelegate {
         while let current = parent, !(current is ChatViewController) { parent = current.next }
         guard let page = parent as? ChatViewController, range.length > 0 else { return nil }
         let selection = (textView.text as NSString).substring(with: range)
-        let quote = UIAction(title: "Цитировать", image: UIImage(systemName: "text.quote")) { [weak page] _ in
+        let quote = UIAction(title: "Цитировать".igpt, image: UIImage(systemName: "text.quote")) { [weak page] _ in
             page?.quote(selection)
         }
         return UIMenu(children: [quote] + suggestedActions)
@@ -410,29 +410,29 @@ final class ChatMessageCell: UITableViewCell {
         }
         if let versions {
             let position = versions.selected
-            button("chevron.left", "Предыдущий вариант", available: enabled && position > 0) { select(position - 1) }
+            button("chevron.left", "Предыдущий вариант".igpt, available: enabled && position > 0) { select(position - 1) }
             let number = UILabel()
             number.font = .preferredFont(forTextStyle: .footnote)
             number.textColor = .secondaryLabel
             number.text = "\(position + 1) / \(versions.paths.count)"
             actions.addArrangedSubview(number)
-            button("chevron.right", "Следующий вариант", available: enabled && position + 1 < versions.paths.count) {
+            button("chevron.right", "Следующий вариант".igpt, available: enabled && position + 1 < versions.paths.count) {
                 select(position + 1)
             }
         }
         if let menu {
             let item = UIButton(type: .system)
             item.setImage(UIImage(systemName: marked ? "bookmark.fill" : "ellipsis.circle"), for: .normal)
-            item.accessibilityLabel = "Действия с сообщением"
+            item.accessibilityLabel = "Действия с сообщением".igpt
             item.menu = menu
             item.showsMenuAsPrimaryAction = true
             item.widthAnchor.constraint(equalToConstant: 40).isActive = true
             actions.addArrangedSubview(item)
         }
-        if let speak { button("speaker.wave.2", "Прочитать вслух", action: speak) }
+        if let speak { button("speaker.wave.2", "Прочитать вслух".igpt, action: speak) }
         if let perform {
             let edit = message?.role == .user
-            button(edit ? "pencil" : "arrow.clockwise", edit ? "Изменить сообщение" : "Новый вариант ответа",
+            button(edit ? "pencil" : "arrow.clockwise", edit ? "Изменить сообщение".igpt : "Новый вариант ответа".igpt,
                    available: enabled, action: perform)
         }
     }
@@ -458,6 +458,14 @@ final class ChatMessageCell: UITableViewCell {
         }
     }
 
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        for item in actions.arrangedSubviews { item.removeFromSuperview() }
+        clearBody()
+        message = nil
+        NSLayoutConstraint.deactivate(responseEdges + userEdges)
+    }
+
     private func clearBody() {
         for view in card.arrangedSubviews { view.removeFromSuperview() }
         renderedBlocks.removeAll()
@@ -473,7 +481,7 @@ final class ChatMessageCell: UITableViewCell {
             interruptionLabel = nil
             ChatMarkdown.render(message.text, in: card, previous: &renderedBlocks)
             if message.interrupted {
-                let status = bodyLabel("Ответ прерван")
+                let status = bodyLabel("Ответ прерван".igpt)
                 status.font = .preferredFont(forTextStyle: .footnote)
                 status.textColor = .secondaryLabel
                 card.addArrangedSubview(status)
@@ -488,11 +496,11 @@ final class ChatMessageCell: UITableViewCell {
             let names = files.map {
                 switch $0.kind {
                 case .audio: return $0.name
-                case .image: return "Фото: " + $0.name
-                case .pdf, .text: return "Файл: " + $0.name
+                case .image: return "Фото: ".igpt + $0.name
+                case .pdf, .text: return "Файл: ".igpt + $0.name
                 }
             }
-            let text = message.text.isEmpty && files.isEmpty ? "Вложение недоступно" : message.text
+            let text = message.text.isEmpty && files.isEmpty ? "Вложение недоступно".igpt : message.text
             let lines = text.components(separatedBy: .newlines) + names
             let width = lines.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
             userWidth.constant = ceil(width) + 25

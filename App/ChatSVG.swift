@@ -8,6 +8,7 @@ import FoundationXML
 enum ChatSVG {
     static func blocks(_ source: String) -> [Markup] {
         if let xml = document(source) { return [CodeBlock(language: "svg", xml)] }
+        let source = ChatFormula.prepare(source)
         let parsed = Document(parsing: source)
         guard source.contains("</svg>") else { return Array(parsed.children) }
         // CommonMark treats a single-line SVG between paragraphs as inline HTML.
@@ -23,7 +24,7 @@ enum ChatSVG {
     }
 
     static func document(_ text: String) -> String? {
-        guard text.utf8.count <= 256 * 1024 else { return nil }
+        guard text.utf8.count <= 256 * 1024, text.contains("</svg>") else { return nil }
         let xml = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard xml.hasSuffix("</svg>"), !xml.dropLast(6).contains("</svg>"),
               xml.hasPrefix("<svg") || xml.hasPrefix("<?xml") || xml.hasPrefix("<!--") else { return nil }

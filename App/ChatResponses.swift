@@ -68,15 +68,15 @@ enum ChatResponseIssue: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .usageLimit: return "Достигнут лимит использования подписки ChatGPT."
-        case .temporarilyUnavailable: return "ChatGPT временно недоступен. Повторите попытку позже."
-        case .invalidRequest: return "ChatGPT не принял запрос. Попробуйте другую модель, уменьшите сообщение или уберите вложение."
-        case .ineligible: return "OpenAI не разрешил запрос для этого аккаунта или рабочего пространства."
-        case .interrupted: return "Ответ прервался до завершения."
-        case .empty: return "ChatGPT не вернул текст ответа."
-        case .invalidStream: return "OpenAI не открыл поток текстового ответа."
-        case .malformedEvent: return "Не удалось прочитать событие в потоке ответа OpenAI."
-        case .unexpected: return "OpenAI не смог выполнить запрос."
+        case .usageLimit: return "Достигнут лимит использования подписки ChatGPT.".igpt
+        case .temporarilyUnavailable: return "ChatGPT временно недоступен. Повторите попытку позже.".igpt
+        case .invalidRequest: return "ChatGPT не принял запрос. Попробуйте другую модель, уменьшите сообщение или уберите вложение.".igpt
+        case .ineligible: return "OpenAI не разрешил запрос для этого аккаунта или рабочего пространства.".igpt
+        case .interrupted: return "Ответ прервался до завершения.".igpt
+        case .empty: return "ChatGPT не вернул текст ответа.".igpt
+        case .invalidStream: return "OpenAI не открыл поток текстового ответа.".igpt
+        case .malformedEvent: return "Не удалось прочитать событие в потоке ответа OpenAI.".igpt
+        case .unexpected: return "OpenAI не смог выполнить запрос.".igpt
         }
     }
 
@@ -107,8 +107,8 @@ struct ChatServiceFailure: LocalizedError {
     let status: Int
 
     var errorDescription: String? {
-        let message = (issue as? LocalizedError)?.errorDescription ?? "Не удалось выполнить запрос."
-        let details = requestID.map { "HTTP \(status) · ID запроса: \($0)" } ?? "HTTP \(status)"
+        let message = (issue as? LocalizedError)?.errorDescription ?? "Не удалось выполнить запрос.".igpt
+        let details = requestID.map { String(format: "HTTP %@ · ID запроса: %@".igpt, String(describing: status), String(describing: $0)) } ?? "HTTP \(status)"
         return message + "\n" + details
     }
 }

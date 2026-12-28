@@ -29,7 +29,7 @@ final class ChatSpeech: NSObject, AVSpeechSynthesizerDelegate {
 
     private func spoken(_ node: Markup) -> String {
         if let code = node as? CodeBlock {
-            return code.language == "mermaid" ? "Диаграмма." : "Блок кода."
+            return code.language == "mermaid" ? "Диаграмма.".igpt : "Блок кода.".igpt
         }
         if node is HTMLBlock { return "" }
         if let readable = node as? PlainTextConvertibleMarkup { return readable.plainText }

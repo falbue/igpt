@@ -50,9 +50,9 @@ extension ChatAttachment {
 
         var errorDescription: String? {
             switch self {
-            case .unreadable: return "Не удалось открыть вложение."
-            case .tooLarge: return "Файл слишком большой. Лимит PDF — 5 МБ, текста — 128 КБ, оригинала фото — 30 МБ."
-            case .unsupported: return "Поддерживаются изображения, PDF и текстовые файлы UTF-8."
+            case .unreadable: return "Не удалось открыть вложение.".igpt
+            case .tooLarge: return "Файл слишком большой. Лимит PDF — 5 МБ, текста — 128 КБ, оригинала фото — 30 МБ.".igpt
+            case .unsupported: return "Поддерживаются изображения, PDF и текстовые файлы UTF-8.".igpt
             }
         }
     }

@@ -60,7 +60,7 @@ private struct Panel: View {
         Link(destination: route.url) {
             VStack(spacing: 8) {
                 Image(systemName: image).font(.title2)
-                Text(label).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.6)
+                Text(LocalizedStringKey(label)).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.6)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 16))
@@ -69,7 +69,7 @@ private struct Panel: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack {
-                Text(roles ? "Выбрать роль" : "Быстрые действия").font(.headline)
+                Text(LocalizedStringKey(roles ? "Выбрать роль" : "Быстрые действия")).font(.headline)
                 Spacer()
                 Text("igpt").font(.subheadline.bold()).opacity(0.7)
             }

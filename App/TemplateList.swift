@@ -18,7 +18,9 @@ final class TemplateList: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = roles ? "Мои роли" : "Промпты"
+        tableView.backgroundColor = groupedBackground
+        tableView.keyboardDismissMode = .interactive
+        title = roles ? "Мои роли".igpt : "Промпты".igpt
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(create))
         if insert != nil {
             navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(close))
@@ -32,7 +34,7 @@ final class TemplateList: UITableViewController {
         let item = index.map { items[$0] } ?? Item(name: "", body: "", symbol: roles ? "person.fill" : "text.bubble")
         let editor = TemplateEditor()
         editor.item = item
-        editor.title = roles ? "Роль" : "Промпт"
+        editor.title = roles ? "Роль".igpt : "Промпт".igpt
         editor.save = { [weak self] value in
             guard let self else { return }
             if let index { self.items[index] = value } else { self.items.append(value) }
@@ -47,8 +49,8 @@ final class TemplateList: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        if roles { return "Выберите роль в инструкциях чата или аккаунта. После изменения роли выберите её повторно, чтобы обновить инструкции." }
-        return "Добавляйте промпты кнопкой «+». Для вставки в чате введите / в пустое поле. Смахните строку для редактирования."
+        if roles { return "Выберите роль в инструкциях чата или аккаунта. После изменения роли выберите её повторно, чтобы обновить инструкции.".igpt }
+        return "Добавляйте промпты кнопкой «+». Для вставки в чате введите / в пустое поле. Смахните строку для редактирования.".igpt
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { items.count }
@@ -70,12 +72,12 @@ final class TemplateList: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
-        let remove = UIContextualAction(style: .destructive, title: "Удалить") { [weak self] _, _, done in
+        let remove = UIContextualAction(style: .destructive, title: "Удалить".igpt) { [weak self] _, _, done in
             self?.items.remove(at: path.row)
             self?.persist()
             done(true)
         }
-        let edit = UIContextualAction(style: .normal, title: "Изменить") { [weak self] _, _, done in
+        let edit = UIContextualAction(style: .normal, title: "Изменить".igpt) { [weak self] _, _, done in
             done(true)
             self?.edit(path.row)
         }
@@ -95,7 +97,7 @@ private final class TemplateEditor: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = appBackground
-        name.placeholder = "Название"
+        name.placeholder = "Название".igpt
         name.text = item.name
         name.borderStyle = .roundedRect
         input.text = item.body
@@ -103,7 +105,7 @@ private final class TemplateEditor: UIViewController {
         input.backgroundColor = .secondarySystemBackground
         input.layer.cornerRadius = 12
         icon.showsMenuAsPrimaryAction = true
-        icon.accessibilityLabel = "Значок"
+        icon.accessibilityLabel = "Значок".igpt
         icon.configuration?.image = UIImage(systemName: item.symbol)
         let symbols = ["person.fill", "text.bubble", "book.fill", "globe", "terminal", "brain", "pencil", "graduationcap", "paintpalette", "briefcase", "music.note", "star.fill"]
         icon.menu = UIMenu(children: symbols.map { symbol in
@@ -114,7 +116,7 @@ private final class TemplateEditor: UIViewController {
         })
         let row = UIStackView(arrangedSubviews: [icon, name])
         row.spacing = 10
-        let stack = UIStackView(arrangedSubviews: [row, bodyLabel("Текст"), input])
+        let stack = UIStackView(arrangedSubviews: [row, bodyLabel("Текст".igpt), input])
         stack.axis = .vertical
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false

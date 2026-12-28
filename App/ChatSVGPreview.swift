@@ -16,7 +16,7 @@ final class ChatSVGPreview: UIView {
 
     private let picture = UIImageView()
     private let source = UITextView()
-    private let mode = UISegmentedControl(items: ["SVG", "Код"])
+    private let mode = UISegmentedControl(items: ["SVG", "Код".igpt])
     private let xml: String
 
     private let mermaid: Bool
@@ -33,7 +33,7 @@ final class ChatSVGPreview: UIView {
         mode.setTitle(kind, forSegmentAt: 0)
         let copy = UIButton(type: .system)
         copy.setImage(UIImage(systemName: "doc.on.doc"), for: .normal)
-        copy.accessibilityLabel = "Скопировать " + kind
+        copy.accessibilityLabel = "Скопировать ".igpt + kind
         copy.addAction(UIAction { _ in UIPasteboard.general.string = xml }, for: .touchUpInside)
         mode.selectedSegmentIndex = 0
         mode.addAction(UIAction { [weak self] _ in self?.updateMode() }, for: .valueChanged)
@@ -42,12 +42,12 @@ final class ChatSVGPreview: UIView {
         header.spacing = 8
         picture.isUserInteractionEnabled = true
         picture.accessibilityTraits = [.button, .image]
-        picture.accessibilityHint = "Открыть на весь экран"
+        picture.accessibilityHint = "Открыть на весь экран".igpt
         picture.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(expand)))
         picture.contentMode = .scaleAspectFit
         picture.backgroundColor = .white
         picture.isAccessibilityElement = true
-        picture.accessibilityLabel = "Изображение " + kind
+        picture.accessibilityLabel = "Изображение ".igpt + kind
         source.backgroundColor = .clear
         source.isEditable = false
         source.isHidden = true
@@ -168,7 +168,7 @@ private final class ChatSVGViewer: UIViewController, UIScrollViewDelegate {
         view.backgroundColor = .systemBackground
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self,
                                                            action: #selector(close))
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Сохранить PNG", style: .plain,
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Сохранить PNG".igpt, style: .plain,
                                                             target: self, action: #selector(exportPNG))
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.backgroundColor = .white
@@ -223,8 +223,8 @@ private final class ChatSVGViewer: UIViewController, UIScrollViewDelegate {
             case .success:
                 present(UIDocumentPickerViewController(forExporting: [destination], asCopy: true), animated: true)
             case .failure:
-                let alert = UIAlertController(title: "Не удалось сохранить PNG", message: nil, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
+                let alert = UIAlertController(title: "Не удалось сохранить PNG".igpt, message: nil, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "Закрыть".igpt, style: .cancel))
                 present(alert, animated: true)
             }
         }

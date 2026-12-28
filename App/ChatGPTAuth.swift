@@ -8,14 +8,14 @@ enum AuthIssue: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .cancelled: return "Вход отменён."
-        case .callback: return "Не удалось получить ответ от браузера."
-        case .identity: return "Не удалось подтвердить аккаунт ChatGPT."
-        case .permission: return "ChatGPT не предоставил разрешение на использование подписки."
-        case .invalidGrant: return "Сессия истекла. Войдите снова."
-        case .network: return "Не удалось связаться с OpenAI."
-        case .keychain(let status): return "Ошибка Keychain (\(status))."
-        case .server: return "OpenAI вернул неожиданный ответ."
+        case .cancelled: return "Вход отменён.".igpt
+        case .callback: return "Не удалось получить ответ от браузера.".igpt
+        case .identity: return "Не удалось подтвердить аккаунт ChatGPT.".igpt
+        case .permission: return "ChatGPT не предоставил разрешение на использование подписки.".igpt
+        case .invalidGrant: return "Сессия истекла. Войдите снова.".igpt
+        case .network: return "Не удалось связаться с OpenAI.".igpt
+        case .keychain(let status): return String(format: "Ошибка Keychain (%@).".igpt, String(describing: status))
+        case .server: return "OpenAI вернул неожиданный ответ.".igpt
         }
     }
 }

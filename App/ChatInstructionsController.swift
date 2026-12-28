@@ -22,7 +22,7 @@ final class ChatInstructionsController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = local ? "Инструкции чата" : "Общие инструкции"
+        title = local ? "Инструкции чата".igpt : "Общие инструкции".igpt
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self,
                                                            action: #selector(close))
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .save, target: self,
@@ -34,13 +34,13 @@ final class ChatInstructionsController: UIViewController {
         if local {
             let toggle = UISwitch()
             toggle.isOn = settings.includeGeneral
-            toggle.accessibilityLabel = "Учитывать общие инструкции"
+            toggle.accessibilityLabel = "Учитывать общие инструкции".igpt
             toggle.addAction(UIAction { [weak self, weak toggle] _ in
                 guard let self, let toggle else { return }
                 self.settings.includeGeneral = toggle.isOn
                 self.refreshRole()
             }, for: .valueChanged)
-            let row = UIStackView(arrangedSubviews: [bodyLabel("Учитывать общие инструкции"), toggle])
+            let row = UIStackView(arrangedSubviews: [bodyLabel("Учитывать общие инструкции".igpt), toggle])
             row.alignment = .center
             row.spacing = 10
             stack.addArrangedSubview(row)
@@ -54,7 +54,7 @@ final class ChatInstructionsController: UIViewController {
         hint.textColor = .secondaryLabel
         stack.addArrangedSubview(hint)
         refreshRole()
-        let label = bodyLabel("Как отвечать")
+        let label = bodyLabel("Как отвечать".igpt)
         label.font = .preferredFont(forTextStyle: .headline)
         stack.addArrangedSubview(label)
         input.font = ChatPreferences.bodyFont()
@@ -64,8 +64,8 @@ final class ChatInstructionsController: UIViewController {
         input.accessibilityLabel = label.text
         input.text = settings.text
         stack.addArrangedSubview(input)
-        let detail = bodyLabel(local ? "Инструкции отправляются OpenAI с каждым запросом этого чата." :
-            "Инструкции отправляются OpenAI по умолчанию во всех чатах этого аккаунта, включая временные.")
+        let detail = bodyLabel(local ? "Инструкции отправляются OpenAI с каждым запросом этого чата.".igpt :
+            "Инструкции отправляются OpenAI по умолчанию во всех чатах этого аккаунта, включая временные.".igpt)
         detail.font = .preferredFont(forTextStyle: .footnote)
         detail.textColor = .secondaryLabel
         stack.addArrangedSubview(detail)
@@ -98,11 +98,11 @@ final class ChatInstructionsController: UIViewController {
         var roles = ChatInstructions.Role.allCases.map { Optional($0) }
         if inherit { roles.insert(nil, at: 0) }
         let current = settings.role ?? (inherit ? nil : ChatInstructions.Role.standard)
-        roleButton.configuration?.title = settings.custom?.name ?? current?.title ?? "Роль из настроек"
+        roleButton.configuration?.title = settings.custom?.name ?? current?.title ?? "Роль из настроек".igpt
         hint.text = settings.custom?.body ?? current?.prompt
         hint.isHidden = (hint.text ?? "").isEmpty
         let defaults = roles.map { role in
-            UIAction(title: role?.title ?? "Роль из настроек", state: settings.custom == nil && current == role ? .on : .off) { [weak self] _ in
+            UIAction(title: role?.title ?? "Роль из настроек".igpt, state: settings.custom == nil && current == role ? .on : .off) { [weak self] _ in
                 self?.settings.custom = nil
                 self?.settings.role = role
                 self?.refreshRole()
@@ -127,8 +127,8 @@ final class ChatInstructionsController: UIViewController {
             ChatPreferences.feedback()
             close()
         } else {
-            let alert = UIAlertController(title: "Не удалось сохранить инструкции", message: nil, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
+            let alert = UIAlertController(title: "Не удалось сохранить инструкции".igpt, message: nil, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Закрыть".igpt, style: .cancel))
             present(alert, animated: true)
         }
     }
